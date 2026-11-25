@@ -105,6 +105,7 @@ export const useNovelStore = defineStore('novel', () => {
   const versionsOpen = ref(false)
   const revisionsOpen = ref(false)
   const exportOpen = ref(false)
+  const backupOpen = ref(false)
 
   const saveState = ref<SaveState>('saved')
   const showInstructions = ref(true)
@@ -1801,6 +1802,15 @@ export const useNovelStore = defineStore('novel', () => {
     exportOpen.value = false
   }
 
+  async function openBackup() {
+    await flushAll()
+    backupOpen.value = true
+  }
+
+  function closeBackup() {
+    backupOpen.value = false
+  }
+
   async function applyBlockRevision(payload: {
     blockId: string
     revisedText: string
@@ -2059,6 +2069,7 @@ export const useNovelStore = defineStore('novel', () => {
     versionsOpen,
     revisionsOpen,
     exportOpen,
+    backupOpen,
     saveState,
     showInstructions,
     refineTarget,
@@ -2138,6 +2149,8 @@ export const useNovelStore = defineStore('novel', () => {
     closeRevisions,
     openExport,
     closeExport,
+    openBackup,
+    closeBackup,
     applyBlockRevision,
     applyChapterSummary,
     applyOutlineRevision,

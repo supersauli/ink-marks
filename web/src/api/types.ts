@@ -544,6 +544,27 @@ export interface Provider {
   models: Model[]
 }
 
+export interface BackupPayload {
+  format: string
+  version: number
+  exportedAt: string
+  scope: 'project' | 'all'
+  projectId: string | null
+  projectName: string | null
+  secretsIncluded: boolean
+  counts: Record<string, number>
+  tables: Record<string, Array<Record<string, unknown>>>
+}
+
+export interface BackupResult {
+  mode: 'merge' | 'replace'
+  scope: 'project' | 'all'
+  projectId: string | null
+  secretsIncluded: boolean
+  inserted: Record<string, number>
+  total: number
+}
+
 export interface ChatMessage {
   id: string
   projectId: string

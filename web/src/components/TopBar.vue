@@ -76,6 +76,14 @@ function renameProject() {
       导出
     </button>
 
+    <button class="btn btn-sm" title="导出或导入数据库备份（含设定、大纲、正文）" @click="novel.openBackup()">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <ellipse cx="12" cy="5" rx="8" ry="3" />
+        <path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3" />
+      </svg>
+      备份
+    </button>
+
     <button
       class="btn btn-sm"
       :class="{ 'overview-on': novel.mode === 'overview' }"

@@ -3,6 +3,8 @@ import type {
   AttributeLog,
   AttributeLogInput,
   AttributeValue,
+  BackupPayload,
+  BackupResult,
   Block,
   CardField,
   CardTemplate,
@@ -203,6 +205,17 @@ export const api = {
   updateProject: (id: string, patch: Partial<Pick<Project, 'name' | 'description' | 'styleGuide'>>) =>
     request<Project>(`/projects/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }),
   deleteProject: (id: string) => request<{ ok: boolean }>(`/projects/${id}`, { method: 'DELETE' }),
+
+  // ---------- 数据备份 ----------
+  exportBackup: (scope: 'project' | 'all', projectId?: string, includeSecrets = false) =>
+    request<BackupPayload>(
+      `/backup/export?scope=${q(scope)}${projectId ? `&projectId=${q(projectId)}` : ''}&includeSecrets=${includeSecrets ? '1' : '0'}`
+    ),
+  importBackup: (payload: BackupPayload, mode: 'merge' | 'replace') =>
+    request<BackupResult>('/backup/import', {
+      method: 'POST',
+      body: JSON.stringify({ payload, mode })
+    }),
 
   // ---------- 大纲 ----------
   listOutlines: (projectId: string) => request<OutlineItem[]>(`/outlines?projectId=${q(projectId)}`),

@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url'
 // 本地运行时：注入 node:sqlite 驱动并完成建表/seed（须在任何路由 import 之前）
 import './db-local.js'
 
+import backupRouter from './routes/backup.js'
 import projectsRouter from './routes/projects.js'
 import outlinesRouter from './routes/outlines.js'
 import chaptersRouter from './routes/chapters.js'
@@ -24,7 +25,7 @@ import { checkAuth, authEnabled } from './security.js'
 const here = path.dirname(fileURLToPath(import.meta.url))
 const app = express()
 
-app.use(express.json({ limit: '8mb' }))
+app.use(express.json({ limit: '64mb' }))
 
 app.get('/api/health', (req, res) => {
   res.json({ ok: true, time: new Date().toISOString() })
@@ -37,6 +38,7 @@ app.use('/api', (req, res, next) => {
   return res.status(401).json({ error: '需要访问令牌' })
 })
 
+app.use('/api', backupRouter)
 app.use('/api/projects', projectsRouter)
 app.use('/api/outlines', outlinesRouter)
 app.use('/api', chaptersRouter)

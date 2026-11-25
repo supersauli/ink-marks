@@ -32,6 +32,7 @@ async function ensureSchema(DB) {
 }
 
 // 导入全部业务路由（它们 import 的是 db-adapter 统一入口，不触碰 node:sqlite）
+import backupRouter from '../../server/src/routes/backup.js'
 import projectsRouter from '../../server/src/routes/projects.js'
 import outlinesRouter from '../../server/src/routes/outlines.js'
 import chaptersRouter from '../../server/src/routes/chapters.js'
@@ -47,6 +48,7 @@ import chatRouter from '../../server/src/routes/chat.js'
 import usageRouter from '../../server/src/routes/usage.js'
 
 const allRoutes = collectRoutes([
+  { prefix: '/api', router: backupRouter },
   { prefix: '/api/projects', router: projectsRouter },
   { prefix: '/api/outlines', router: outlinesRouter },
   { prefix: '/api', router: chaptersRouter },

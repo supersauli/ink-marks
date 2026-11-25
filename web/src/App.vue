@@ -20,6 +20,7 @@ import VersionDrawer from './components/VersionDrawer.vue'
 import RevisionDrawer from './components/RevisionDrawer.vue'
 import SettingsDialog from './components/SettingsDialog.vue'
 import ExportDialog from './components/ExportDialog.vue'
+import BackupDialog from './components/BackupDialog.vue'
 import Toast from './components/Toast.vue'
 
 const THEME_KEY = 'moji:theme'
@@ -114,6 +115,7 @@ onBeforeUnmount(() => {
     <RevisionDrawer />
     <SettingsDialog />
     <ExportDialog />
+    <BackupDialog />
     <Toast />
   </div>
 </template>
