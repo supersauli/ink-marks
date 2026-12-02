@@ -1,0 +1,258 @@
+// DSH（DeepSeek Harness）dsh-api-expand 插件客户端。
+//
+// 与原先的 OpenAI 兼容 /chat/completions 相比有三处差异：
+// 1. 地址固定为 /api-expand/run，非流式，一次返回本轮对话的完整结果；
+// 2. 请求体只有 { prompt, model? }，多轮 message 需要先拼成一段 prompt；
+// 3. 鉴权用 Authorization: Bearer <Token>，Token 来自服务端配置，不下发给前端。
+import { int } from './util.js'
+import { loadEnvFile } from './config.js'
+
+const DEFAULT_BASE_URL = 'http://127.0.0.1:3080'
+const DEFAULT_TIMEOUT_MS = 180000
+const ROLE_LABELS = { system: '系统设定', user: '用户', assistant: '助手' }
+
+// 带 HTTP 状态码的领域错误，路由层据此决定回给前端的状态码
+export class DshError extends Error {
+  constructor(message, { status = 502, code = 'dsh_error', detail = '' } = {}) {
+    super(message)
+    this.name = 'DshError'
+    this.status = status
+    this.code = code
+    this.detail = detail
+  }
+}
+
+function readEnv(...names) {
+  for (const name of names) {
+    const value = process.env[name]
+    if (typeof value === 'string' && value.trim()) return value.trim()
+  }
+  return ''
+}
+
+// 允许配置成 http://ip:3080 / http://ip:3080/api-expand / http://ip:3080/api-expand/run 三种写法
+export function resolveExpandUrl(raw) {
+  const value = String(raw ?? '')
+    .trim()
+    .replace(/\/+$/, '')
+  if (!value) return `${DEFAULT_BASE_URL}/api-expand/run`
+  const withProtocol = /^https?:\/\//i.test(value) ? value : `http://${value}`
+  if (/\/api-expand\/run$/i.test(withProtocol)) return withProtocol
+  if (/\/api-expand$/i.test(withProtocol)) return `${withProtocol}/run`
+  return `${withProtocol}/api-expand/run`
+}
+
+// 配置优先级：单个服务商（api_type = dsh）填的值 > 环境变量 > 默认值
+export function dshConfig(override = {}) {
+  loadEnvFile()
+
+  const rawBase = String(override.baseUrl ?? '').trim() || readEnv('DSH_API_URL', 'DSH_BASE_URL')
+  const token = String(override.token ?? '').trim() || readEnv('DSH_API_TOKEN', 'DSH_TOKEN')
+  const model = String(override.model ?? '').trim() || readEnv('DSH_MODEL')
+  const timeout = int(readEnv('DSH_TIMEOUT_MS'), DEFAULT_TIMEOUT_MS)
+
+  return {
+    enabled: Boolean(rawBase),
+    url: resolveExpandUrl(rawBase),
+    token,
+    model,
+    timeoutMs: timeout > 0 ? timeout : DEFAULT_TIMEOUT_MS
+  }
+}
+
+// 把 OpenAI 风格的 messages 规范化：过滤空内容、非法角色一律按 user 处理
+export function normalizeMessages(messages = []) {
+  return (Array.isArray(messages) ? messages : [])
+    .map((message) => ({
+      role: ['system', 'assistant', 'user'].includes(message?.role) ? message.role : 'user',
+      content: String(message?.content ?? '').trim()
+    }))
+    .filter((message) => message.content)
+}
+
+// dsh-api-expand 只收一个 prompt：单条用户消息直接透传，多轮按角色分段拼接
+export function buildPrompt(messages = []) {
+  const list = normalizeMessages(messages)
+  if (!list.length) throw new DshError('对话内容为空，无法生成 prompt', { status: 400, code: 'empty_prompt' })
+  const hasSystem = list.some((message) => message.role === 'system')
+  if (!hasSystem && list.length === 1 && list[0].role === 'user') return list[0].content
+  return list
+    .map((message) => `【${ROLE_LABELS[message.role] ?? '用户'}】\n${message.content}`)
+    .join('\n\n')
+}
+
+// 从返回 JSON 里找最终回复文本。插件版本不同字段名会有差异，这里按常见字段递归查找。
+function findReply(node, depth = 0) {
+  if (node === null || node === undefined || depth > 6) return ''
+  if (typeof node === 'string') return node.trim()
+  if (typeof node === 'number' || typeof node === 'boolean') return ''
+  if (Array.isArray(node)) {
+    return node
+      .map((item) => findReply(item, depth + 1))
+      .filter(Boolean)
+      .join('')
+  }
+  if (typeof node !== 'object') return ''
+
+  // OpenAI 风格：choices[0].message.content
+  if (Array.isArray(node.choices) && node.choices.length) {
+    const choice = node.choices[0]
+    const hit = findReply(choice?.message ?? choice?.delta ?? choice?.text, depth + 1)
+    if (hit) return hit
+  }
+
+  const keys = [
+    'reply',
+    'text',
+    'output',
+    'output_text',
+    'content',
+    'answer',
+    'result',
+    'completion',
+    'generated_text',
+    'message',
+    'data',
+    'response'
+  ]
+  for (const key of keys) {
+    if (!(key in node)) continue
+    const hit = findReply(node[key], depth + 1)
+    if (hit) return hit
+  }
+  return ''
+}
+
+export function extractReplyText(payload) {
+  return findReply(payload)
+}
+
+function parseErrorDetail(bodyText) {
+  const raw = String(bodyText ?? '').trim()
+  if (!raw) return '响应为空'
+  try {
+    const data = JSON.parse(raw)
+    if (typeof data?.error === 'string' && data.error.trim()) return data.error.trim().slice(0, 300)
+    if (typeof data?.error?.message === 'string' && data.error.message.trim()) return data.error.message.trim().slice(0, 300)
+    for (const key of ['message', 'detail', 'msg']) {
+      if (typeof data?.[key] === 'string' && data[key].trim()) return data[key].trim().slice(0, 300)
+    }
+  } catch {
+    /* 非 JSON 错误体，直接截取原文 */
+  }
+  return raw.slice(0, 300)
+}
+
+function upstreamError(status, bodyText) {
+  const detail = parseErrorDetail(bodyText)
+  if (status === 401 || status === 403) {
+    return new DshError(`DSH 鉴权失败（${status}）：Token 无效或已过期，请检查 DSH_API_TOKEN`, {
+      status: 502,
+      code: 'dsh_unauthorized',
+      detail
+    })
+  }
+  if (status === 404) {
+    return new DshError('DSH 接口不存在（404），请确认配置地址以 /api-expand/run 结尾', {
+      status: 502,
+      code: 'dsh_not_found',
+      detail
+    })
+  }
+  if (status === 429) {
+    return new DshError('DSH 服务限流（429），请稍后重试', { status: 503, code: 'dsh_rate_limited', detail })
+  }
+  if (status >= 500) {
+    return new DshError(`DSH 服务内部错误（${status}）：${detail}`, { status: 502, code: 'dsh_upstream_error', detail })
+  }
+  return new DshError(`DSH 接口返回 ${status}：${detail}`, { status: 400, code: 'dsh_bad_request', detail })
+}
+
+/**
+ * 调用 dsh-api-expand，一次拿到本轮完整回复。
+ * @returns {Promise<{text: string, usage: object|null, durationMs: number, raw: any}>}
+ */
+export async function callDshExpand({ prompt, model = '', config = dshConfig(), signal } = {}) {
+  const text = String(prompt ?? '').trim()
+  if (!text) throw new DshError('对话内容为空，无法请求 DSH', { status: 400, code: 'empty_prompt' })
+  if (!config.token) throw new DshError('DSH 未配置访问令牌，请设置 DSH_API_TOKEN', { status: 500, code: 'dsh_missing_token' })
+
+  const payload = { prompt: text }
+  if (model) payload.model = model
+
+  // 超时与调用方取消合并：任一触发都中断上游请求，但两者要区分开，便于给出不同提示
+  const controller = new AbortController()
+  let timedOut = false
+  const timer = setTimeout(() => {
+    timedOut = true
+    controller.abort()
+  }, config.timeoutMs)
+  const onAbort = () => controller.abort()
+  if (signal) {
+    if (signal.aborted) controller.abort()
+    else signal.addEventListener('abort', onAbort, { once: true })
+  }
+
+  const startedAt = Date.now()
+  let response
+  let bodyText = ''
+  try {
+    response = await fetch(config.url, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${config.token}`,
+        'Content-Type': 'application/json',
+        Accept: 'application/json'
+      },
+      body: JSON.stringify(payload),
+      signal: controller.signal
+    })
+    // 注意：把响应体读取也放进 try，超时计时器才能覆盖整个往返过程
+    bodyText = await response.text()
+  } catch (error) {
+    if (timedOut) {
+      const seconds = config.timeoutMs % 1000 === 0 ? String(config.timeoutMs / 1000) : (config.timeoutMs / 1000).toFixed(1)
+      throw new DshError(`DSH 接口响应超时（${seconds} 秒）`, {
+        status: 504,
+        code: 'dsh_timeout'
+      })
+    }
+    if (signal?.aborted) throw new DshError('请求已取消', { status: 499, code: 'dsh_aborted' })
+    throw new DshError(`无法连接 DSH 服务（${config.url}）：${error.message}`, {
+      status: 502,
+      code: 'dsh_unreachable'
+    })
+  } finally {
+    clearTimeout(timer)
+    if (signal?.removeEventListener) signal.removeEventListener('abort', onAbort)
+  }
+
+  const durationMs = Date.now() - startedAt
+  if (!response.ok) throw upstreamError(response.status, bodyText)
+
+  let data
+  try {
+    data = JSON.parse(bodyText)
+  } catch {
+    throw new DshError(`DSH 返回内容不是合法 JSON：${bodyText.slice(0, 300)}`, {
+      status: 502,
+      code: 'dsh_invalid_json'
+    })
+  }
+
+  const reply = extractReplyText(data)
+  if (!reply) {
+    throw new DshError(`未能从 DSH 返回结果中解析出回复文本：${JSON.stringify(data).slice(0, 300)}`, {
+      status: 502,
+      code: 'dsh_empty_reply'
+    })
+  }
+
+  return {
+    text: reply,
+    // 插件若带用量就原样交给上层归一化，没有则由上层按字符估算
+    usage: data?.usage ?? data?.data?.usage ?? null,
+    durationMs,
+    raw: data
+  }
+}

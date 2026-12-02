@@ -51,6 +51,31 @@ npm start     # 构建前端 + 启动服务，只有这一个地址
 - 使用带思考过程的模型时，对话栏会先显示「模型思考中…」的思考内容，再流式输出正式回复；
 - 如果对话长时间没有任何输出，先看服务端日志与对话栏红色错误提示，再用 `ollama run <模型>` 确认模型本身能正常回答。
 
+### 使用 DSH（dsh-api-expand）作为模型后端
+
+项目支持把对话请求改走 DSH（DeepSeek Harness）的 `dsh-api-expand` 插件接口，由它替代原来的 OpenAI 兼容 `/chat/completions`。该接口是**非流式**的，一次返回本轮对话的完整结果，服务端再按原来的 SSE 协议一次性下发给前端，因此前端代码无需改动。
+
+配置方式二选一（优先级：服务商配置 > 环境变量）：
+
+1. **环境变量**（推荐，改完重启即生效）。复制根目录 `.env.example` 为 `.env`，填：
+
+   ```bash
+   DSH_API_URL=http://192.168.1.10:3080   # 只写主机端口即可，也可直接写 .../api-expand/run
+   DSH_API_TOKEN=your-dsh-token
+   DSH_MODEL=                             # 可选，留空则用 DSH 自己的默认模型
+   DSH_TIMEOUT_MS=180000                  # 可选，默认 3 分钟
+   ```
+
+   只要设置了 `DSH_API_URL`，所有对话 / 精修 / 续写请求都会走 DSH。
+
+2. **服务商配置**：通过 `POST /api/providers` 建一个 `apiType = "dsh"` 的服务商（`baseUrl` 填 DSH 地址、`apiKey` 填 Token），再给它添加模型；选中该模型时走 DSH。DSH 没有 `/models` 接口，模型名需要手填，「拉取模型列表」会直接提示这一点。
+
+调用细节：
+
+- 请求：`POST <DSH_API_URL>/api-expand/run`，头 `Authorization: Bearer <Token>`、`Content-Type: application/json`，体 `{ "prompt": "...", "model": "..." }`（`model` 仅在配置了模型名时携带）。多轮 `messages` 会按「【系统设定】/【用户】/【助手】」分段拼成单个 `prompt`。
+- 响应：从返回 JSON 里递归提取最终回复文本，兼容 `reply` / `text` / `output` / `content` / `result` / `data.text` / `choices[0].message.content` 等常见字段；取不到时返回 502 并带上原始响应前 300 字，方便对齐插件实际字段。
+- 异常：Token 缺失 → 500；鉴权失败（401/403）→ 502 并提示检查 Token；接口 404 → 502 并提示地址应以 `/api-expand/run` 结尾；限流 429 → 503；超时 → 504；连不上 / 返回非 JSON / 解析不到文本 → 502。流式接口出错时会下发 `{"error": "..."}` 事件，前端照常显示红色错误提示。
+
 ## 使用流程
 
 1. **写角色**：左侧「角色」为每个角色维护基本档案（定位、性别、年龄、登场、外貌、背景、目标），并把性格拆成多个「阶段」；还能记录技能、死亡 / 失踪状态，以及和其他所有角色的关系变化；角色页会按「当前持有人」自动列出身上的物品。
@@ -232,6 +257,8 @@ npm start     # 构建前端 + 启动服务，只有这一个地址
 | `worker/` | Cloudflare Workers 运行时：D1 驱动、Router 兼容层、HTTP 适配、D1 迁移 |
 | `server/src/routes/` | REST API（projects / outlines / chapters / characters / items / cards / overview / revisions / versions / providers / chat / usage） |
 | `server/src/llm.js` | OpenAI 兼容接口地址与鉴权处理 |
+| `server/src/dsh.js` | DSH（dsh-api-expand）客户端：配置读取、prompt 拼接、回复文本提取与异常映射 |
+| `server/src/config.js` | 轻量 `.env` 读取（无 dotenv 依赖） |
 | `server/src/usage.js` | 各服务商 usage 字段归一化、上下文窗口预设、字符数估算 |
 | `server/src/routes/usage.js` | 用量汇总 / 明细 / 清空接口 |
 | `web/src/stores/novel.ts` | 作品、大纲、章节、角色、物品、属性卡、段落、版本、选区状态与自动保存 |
@@ -307,6 +334,7 @@ npx wrangler dev --local
 ## 主要 API
 
 - `POST /api/chat/stream`：SSE 流式转发模型输出（前端不接触 Key）；可带 `projectId` / `scene` 记录用量，结束前会下发归一化后的 `usage` 事件
+- `POST /api/chat/expand`：非流式调用 DSH（`dsh-api-expand`），直接返回 `{ text, model, usage, durationMs }`，给业务逻辑用，不必自己解析 SSE
 - `GET /api/usage/stats?days=&projectId=`：用量汇总（总量、按模型 / 场景 / 每日分组、最近调用）
 - `GET /api/usage/logs?limit=&projectId=` / `DELETE /api/usage/logs?projectId=`：用量明细与清空
 - `GET /api/characters?projectId=`：角色列表（含全部性格阶段）

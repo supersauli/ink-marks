@@ -25,6 +25,10 @@ export function buildHeaders(provider, apiKey) {
 }
 
 export async function fetchRemoteModels(provider, apiKey) {
+  // DSH 的插件接口只有 /api-expand/run，没有 OpenAI 的 /models，调用方需要手填模型名
+  if (String(provider?.api_type ?? '') === 'dsh') {
+    throw new Error('DSH 插件接口（/api-expand/run）不提供模型列表，请手动添加模型名称')
+  }
   const url = resolveEndpoint(provider.base_url, 'models')
   const response = await fetch(url, {
     method: 'GET',

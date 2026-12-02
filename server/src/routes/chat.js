@@ -4,9 +4,124 @@ import { mapChatMessage } from '../mappers.js'
 import { newId, now, str, int, parseObj } from '../util.js'
 import { attachContext, attachTiming, estimateUsage, guessContextLength, normalizeUsage } from '../usage.js'
 import { buildHeaders, resolveEndpoint } from '../llm.js'
+import { DshError, buildPrompt, callDshExpand, dshConfig, normalizeMessages } from '../dsh.js'
 
 const router = Router()
 const SCENES = new Set(['chat', 'refine', 'append', 'summary', 'outline', 'other'])
+
+// 写入一条用量流水：DSH 通道与 OpenAI 兼容通道共用
+async function logUsage({ projectId, scene, modelName, providerName, usage }) {
+  await db.prepare(
+    `INSERT INTO llm_usage_logs
+     (id, project_id, scene, model_name, provider_name, prompt_tokens, completion_tokens, total_tokens,
+      cache_hit_tokens, cache_miss_tokens, cache_hit_rate, context_length, context_used, context_rate,
+      duration_ms, first_token_ms, estimated, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(
+    newId(),
+    projectId || null,
+    scene,
+    modelName || null,
+    providerName ?? '',
+    usage.promptTokens,
+    usage.completionTokens,
+    usage.totalTokens,
+    usage.cacheHitTokens,
+    usage.cacheMissTokens,
+    usage.cacheHitRate,
+    usage.contextLength,
+    usage.contextUsed,
+    usage.contextRate,
+    usage.durationMs,
+    usage.firstTokenMs,
+    usage.estimated ? 1 : 0,
+    now()
+  )
+}
+
+// 服务商被配置成 api_type = 'dsh' 时，优先用它的地址 / Token / 模型名覆盖全局配置
+function dshOptionsFor(row) {
+  const fromProvider = row?.api_type === 'dsh'
+  return dshConfig({
+    baseUrl: fromProvider ? row.base_url : '',
+    token: fromProvider ? row.api_key : '',
+    model: fromProvider ? row.name : ''
+  })
+}
+
+function buildDshUsage({ messages, text, row, modelName, durationMs, upstreamUsage }) {
+  const contextLength = int(row?.context_length, 0) || guessContextLength(modelName)
+  const reserved = int(row?.max_tokens, 0)
+  return attachTiming(
+    attachContext(normalizeUsage(upstreamUsage, { messages, completionText: text }), contextLength, reserved),
+    { durationMs, firstTokenMs: null }
+  )
+}
+
+async function loadChatModel(modelId) {
+  if (!modelId) return null
+  return await db
+    .prepare(
+      `SELECT m.*, p.base_url, p.api_key, p.extra_headers, p.api_type, p.name AS provider_name
+       FROM models m JOIN providers p ON p.id = m.provider_id WHERE m.id = ?`
+    )
+    .get(modelId)
+}
+
+// DSH 通道：上游是非流式的，一次返回完整结果。
+// 为了不破坏前端已实现的 SSE 协议，这里仍然按 SSE 下发：一次性吐 delta，再补 usage 与 done。
+async function handleDshStream(res, { list, prompt, config, modelName, projectId, scene, row }) {
+  const startedAt = Date.now()
+  const controller = new AbortController()
+  res.on('close', () => {
+    if (!res.writableEnded) controller.abort()
+  })
+
+  res.status(200)
+  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8')
+  res.setHeader('Cache-Control', 'no-cache, no-transform')
+  res.setHeader('Connection', 'keep-alive')
+  res.setHeader('X-Accel-Buffering', 'no')
+  if (typeof res.flushHeaders === 'function') res.flushHeaders()
+
+  const send = (payload) => {
+    if (!res.writableEnded && !res.destroyed) res.write(`data: ${JSON.stringify(payload)}\n\n`)
+  }
+  // 等待 DSH 生成期间没有任何字节下发，心跳避免中间代理按空闲超时断开
+  const heartbeat = setInterval(() => {
+    if (!res.writableEnded && !res.destroyed) res.write(': ping\n\n')
+  }, 15000)
+
+  try {
+    const result = await callDshExpand({ prompt, model: config.model, config, signal: controller.signal })
+    send({ delta: result.text })
+    const usage = buildDshUsage({
+      messages: list,
+      text: result.text,
+      row,
+      modelName,
+      durationMs: Date.now() - startedAt,
+      upstreamUsage: result.usage
+    })
+    try {
+      await logUsage({ projectId, scene, modelName, providerName: row?.provider_name || 'DSH（api-expand）', usage })
+    } catch (error) {
+      console.error('[usage] 记录 DSH 调用用量失败：', error.message)
+    }
+    send({ usage })
+    send({ done: true, ok: true })
+  } catch (error) {
+    if (error.code === 'dsh_aborted' || controller.signal.aborted) {
+      // 客户端主动断开，不再写响应
+    } else {
+      send({ error: error instanceof DshError ? error.message : `DSH 调用失败：${error.message}` })
+      send({ done: true, ok: false })
+    }
+  } finally {
+    clearInterval(heartbeat)
+    if (!res.writableEnded && !res.destroyed) res.end()
+  }
+}
 
 router.get('/chat/messages', async (req, res) => {
   const projectId = str(req.query.projectId)
@@ -46,22 +161,90 @@ router.delete('/chat/messages', async (req, res) => {
   res.json({ ok: true })
 })
 
+// 非流式入口：业务逻辑想直接拿「这一轮的完整结果」时用它，不必自己解析 SSE
+router.post('/chat/expand', async (req, res) => {
+  const body = req.body ?? {}
+  const messages = normalizeMessages(body.messages)
+  if (!messages.length) return res.status(400).json({ error: '消息为空' })
+
+  const row = await loadChatModel(str(body.modelId))
+  const config = dshOptionsFor(row)
+  if (!config.enabled) {
+    return res.status(500).json({ error: 'DSH 未配置服务地址，请设置 DSH_API_URL，或使用 api_type = dsh 的服务商' })
+  }
+  if (!config.token) {
+    return res.status(500).json({ error: 'DSH 未配置访问令牌，请设置 DSH_API_TOKEN 或服务商的 API Key' })
+  }
+  const modelName = config.model || str(body.model) || row?.name || 'dsh'
+
+  const controller = new AbortController()
+  res.on('close', () => {
+    if (!res.writableEnded) controller.abort()
+  })
+
+  try {
+    const result = await callDshExpand({
+      prompt: buildPrompt(messages),
+      model: config.model,
+      config,
+      signal: controller.signal
+    })
+    const usage = buildDshUsage({
+      messages,
+      text: result.text,
+      row,
+      modelName,
+      durationMs: result.durationMs,
+      upstreamUsage: result.usage
+    })
+    try {
+      await logUsage({
+        projectId: str(body.projectId),
+        scene: SCENES.has(body.scene) ? body.scene : 'other',
+        modelName,
+        providerName: row?.provider_name || 'DSH（api-expand）',
+        usage
+      })
+    } catch (error) {
+      console.error('[usage] 记录 DSH 调用用量失败：', error.message)
+    }
+    res.json({ text: result.text, model: modelName, usage, durationMs: result.durationMs })
+  } catch (error) {
+    if (error.code === 'dsh_aborted') return
+    const status = error instanceof DshError ? error.status : 502
+    res.status(status).json({ error: error.message, code: error.code || 'dsh_error' })
+  }
+})
+
 router.post('/chat/stream', async (req, res) => {
   const body = req.body ?? {}
   const modelId = str(body.modelId)
-  if (!modelId) return res.status(400).json({ error: '缺少 modelId' })
-  const row = await db
-    .prepare(
-      `SELECT m.*, p.base_url, p.api_key, p.extra_headers, p.api_type, p.name AS provider_name
-       FROM models m JOIN providers p ON p.id = m.provider_id WHERE m.id = ?`
-    )
-    .get(modelId)
-  if (!row) return res.status(400).json({ error: '模型不存在，请先在设置中配置服务商与模型' })
+  const row = await loadChatModel(modelId)
 
   const messages = Array.isArray(body.messages) ? body.messages : []
   if (!messages.length) return res.status(400).json({ error: '消息为空' })
   const projectId = str(body.projectId)
   const scene = SCENES.has(body.scene) ? body.scene : 'chat'
+
+  // —— DSH（dsh-api-expand）通道：选中 dsh 服务商，或配置了 DSH_API_URL 时走这里 ——
+  const dshCfg = dshOptionsFor(row)
+  if (row?.api_type === 'dsh' || dshCfg.enabled) {
+    if (!dshCfg.token) {
+      return res.status(500).json({ error: 'DSH 未配置访问令牌，请设置 DSH_API_TOKEN 或服务商的 API Key' })
+    }
+    const list = normalizeMessages(messages)
+    let prompt
+    try {
+      prompt = buildPrompt(list)
+    } catch (error) {
+      return res.status(error.status ?? 400).json({ error: error.message })
+    }
+    const modelName = dshCfg.model || str(body.model) || row?.name || 'dsh'
+    return await handleDshStream(res, { list, prompt, config: dshCfg, modelName, projectId, scene, row })
+  }
+
+  if (!modelId) return res.status(400).json({ error: '缺少 modelId' })
+  if (!row) return res.status(400).json({ error: '模型不存在，请先在设置中配置服务商与模型' })
   const contextLength = int(row.context_length, 0) || guessContextLength(row.name)
   const maxTokens = typeof body.maxTokens === 'number' ? body.maxTokens : row.max_tokens
 
@@ -196,32 +379,13 @@ router.post('/chat/stream', async (req, res) => {
         durationMs: Date.now() - startedAt,
         firstTokenMs: firstTokenAt === null ? null : firstTokenAt - startedAt
       })
-      await db.prepare(
-        `INSERT INTO llm_usage_logs
-         (id, project_id, scene, model_name, provider_name, prompt_tokens, completion_tokens, total_tokens,
-          cache_hit_tokens, cache_miss_tokens, cache_hit_rate, context_length, context_used, context_rate,
-          duration_ms, first_token_ms, estimated, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-      ).run(
-        newId(),
-        projectId || null,
+      await logUsage({
+        projectId,
         scene,
-        row.name,
-        row.provider_name ?? '',
-        usage.promptTokens,
-        usage.completionTokens,
-        usage.totalTokens,
-        usage.cacheHitTokens,
-        usage.cacheMissTokens,
-        usage.cacheHitRate,
-        usage.contextLength,
-        usage.contextUsed,
-        usage.contextRate,
-        usage.durationMs,
-        usage.firstTokenMs,
-        usage.estimated ? 1 : 0,
-        now()
-      )
+        modelName: row.name,
+        providerName: row.provider_name ?? '',
+        usage
+      })
       send({ usage })
     } catch (error) {
       console.error('[usage] 记录本次调用用量失败：', error.message)
