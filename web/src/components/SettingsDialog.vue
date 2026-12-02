@@ -417,17 +417,15 @@ function close() {
                 <button class="btn btn-primary" :disabled="savingProvider" @click="saveProviderForm">
                   {{ savingProvider ? '保存中…' : '保存服务商' }}
                 </button>
-                <template v-if="!isDsh">
-                  <button class="btn" :disabled="testing" @click="testConnection">
-                    {{ testing ? '测试中…' : '测试连接' }}
-                  </button>
-                  <button class="btn" :disabled="remoteLoading" @click="loadRemoteModels">
-                    {{ remoteLoading ? '拉取中…' : '拉取模型列表' }}
-                  </button>
-                </template>
+                <button class="btn" :disabled="testing" @click="testConnection">
+                  {{ testing ? '测试中…' : '测试连接' }}
+                </button>
+                <button class="btn" :disabled="remoteLoading" @click="loadRemoteModels">
+                  {{ remoteLoading ? '拉取中…' : '拉取模型列表' }}
+                </button>
                 <span v-if="testInfo" class="test-info">{{ testInfo }}</span>
                 <span v-else-if="isDsh" class="test-info">
-                  DSH 插件没有 /models 接口，保存后直接在对话里发一句即可验证 Token。
+                  DSH 的模型名是 provider/model 格式，点「拉取模型列表」可直接读到所有可选模型。
                 </span>
               </div>
 
@@ -439,7 +437,7 @@ function close() {
                   <div class="detail-sub">
                     {{
                       isDsh
-                        ? '模型名会作为请求体里的 model 传给 DSH；填 auto 表示用 DSH 默认模型'
+                        ? '模型名格式 provider/model（如 opencode/deepseek-v4.1-flash）；填 auto 表示用 DSH 默认模型'
                         : '对话与改写时可随时在顶栏切换模型'
                     }}
                   </div>
@@ -544,7 +542,7 @@ function close() {
                 <input
                   v-model="newModel.name"
                   class="input"
-                  :placeholder="isDsh ? '模型名称，如 deepseek-chat（填 auto 用默认）' : '模型名称，如 deepseek-chat'"
+                  :placeholder="isDsh ? '如 opencode/…' : '模型名称，如 deepseek-chat'"
                 />
                 <input v-model="newModel.displayName" class="input" placeholder="显示名称（可留空）" />
                 <label class="param">

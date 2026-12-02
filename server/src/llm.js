@@ -1,4 +1,5 @@
 import { parseObj } from './util.js'
+import { dshConfig, listDshModels } from './dsh.js'
 
 export function resolveEndpoint(baseUrl, endpoint) {
   let base = String(baseUrl ?? '')
@@ -25,9 +26,14 @@ export function buildHeaders(provider, apiKey) {
 }
 
 export async function fetchRemoteModels(provider, apiKey) {
-  // DSH 的插件接口只有 /api-expand/run，没有 OpenAI 的 /models，调用方需要手填模型名
+  // DSH 插件没有 OpenAI 的 /models，但 /api-expand/inspect 会返回可选模型（provider/model）
   if (String(provider?.api_type ?? '') === 'dsh') {
-    throw new Error('DSH 插件接口（/api-expand/run）不提供模型列表，请手动添加模型名称')
+    const config = dshConfig({
+      baseUrl: provider.base_url,
+      token: apiKey ?? provider.api_key,
+      model: ''
+    })
+    return await listDshModels(config)
   }
   const url = resolveEndpoint(provider.base_url, 'models')
   const response = await fetch(url, {

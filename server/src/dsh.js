@@ -153,21 +153,45 @@ function parseErrorDetail(bodyText) {
 function upstreamError(status, bodyText) {
   const detail = parseErrorDetail(bodyText)
   if (status === 401 || status === 403) {
-    return new DshError(`DSH 鉴权失败（${status}）：Token 无效或已过期，请检查 DSH_API_TOKEN`, {
+    // 插件用 code 区分：-2 = 宿主里还没配 token，-1 = 请求头缺失 / 口令不匹配
+    let code = null
+    try {
+      code = JSON.parse(bodyText)?.code ?? null
+    } catch {
+      /* 非 JSON 错误体 */
+    }
+    if (code === -2) {
+      return new DshError('DSH 还没有配置接口 token：先去 DSH 的「设置 → API 扩展」填一个口令，再把同一个值填到这里', {
+        status: 500,
+        code: 'dsh_missing_token',
+        detail
+      })
+    }
+    return new DshError(`DSH 鉴权失败（${status}）：Token 无效或已过期，请检查配置的 Token`, {
       status: 502,
       code: 'dsh_unauthorized',
       detail
     })
   }
   if (status === 404) {
-    return new DshError('DSH 接口不存在（404），请确认配置地址以 /api-expand/run 结尾', {
+    return new DshError('DSH 接口不存在（404），请确认地址以 /api-expand 结尾、且已安装 dsh-api-expand 插件', {
       status: 502,
       code: 'dsh_not_found',
       detail
     })
   }
+  if (status === 405) {
+    return new DshError('DSH 接口方法不对（405）：/api-expand/run 只接受 POST；也说明 dsh-api-expand 插件可能没装在这个 profile 上', {
+      status: 502,
+      code: 'dsh_method',
+      detail
+    })
+  }
   if (status === 429) {
     return new DshError('DSH 服务限流（429），请稍后重试', { status: 503, code: 'dsh_rate_limited', detail })
+  }
+  if (status === 504) {
+    return new DshError('DSH 这一轮执行超时（504），可以调大超时或精简 prompt', { status: 504, code: 'dsh_timeout', detail })
   }
   if (status >= 500) {
     return new DshError(`DSH 服务内部错误（${status}）：${detail}`, { status: 502, code: 'dsh_upstream_error', detail })
@@ -247,12 +271,26 @@ export async function callDshExpand({ prompt, model = '', config = dshConfig(), 
     })
   }
 
-  const reply = extractReplyText(data)
-  if (!reply) {
-    throw new DshError(`未能从 DSH 返回结果中解析出回复文本：${JSON.stringify(data).slice(0, 300)}`, {
-      status: 502,
-      code: 'dsh_empty_reply'
+  // 插件统一用 { code, msg, data } 返回：code 0 成功，-1 参数/执行错误，-2 未配 token
+  if (typeof data?.code === 'number' && data.code !== 0) {
+    const message = String(data?.msg || data?.data?.error || '未知错误').slice(0, 300)
+    throw new DshError(`DSH 执行失败（code ${data.code}）：${message}`, {
+      status: data.code === -2 ? 500 : 502,
+      code: data.code === -2 ? 'dsh_missing_token' : 'dsh_run_failed',
+      detail: message
     })
+  }
+
+  // 插件把正文放在 data.reply；若这一轮出错但带了部分输出，也优先返回已有内容
+  const reply = extractReplyText(data?.data?.reply ? { reply: data.data.reply } : data)
+  if (!reply) {
+    const failure = data?.data?.error || data?.msg || ''
+    throw new DshError(
+      failure
+        ? `DSH 这一轮没有产出回复：${String(failure).slice(0, 300)}`
+        : `未能从 DSH 返回结果中解析出回复文本：${JSON.stringify(data).slice(0, 300)}`,
+      { status: 502, code: 'dsh_empty_reply' }
+    )
   }
 
   return {
@@ -262,4 +300,81 @@ export async function callDshExpand({ prompt, model = '', config = dshConfig(), 
     durationMs,
     raw: data
   }
+}
+
+// 由 run 地址换算出 inspect 地址：/api-expand/run → /api-expand/inspect
+export function resolveInspectUrl(runUrl) {
+  const value = String(runUrl ?? '')
+    .trim()
+    .replace(/\/+$/, '')
+  if (/\/run$/i.test(value)) return value.replace(/\/run$/i, '/inspect')
+  const index = value.lastIndexOf('/')
+  return index > 0 ? `${value.slice(0, index)}/inspect` : `${value}/inspect`
+}
+
+/**
+ * 读取部署信息：端口、默认模型、可用模型列表（id 是 "provider/model"）。
+ * 它不会发起对话，适合用来验证插件是否加载、Token 是否正确。
+ */
+export async function inspectDsh({ config = dshConfig() } = {}) {
+  if (!config.token) throw new DshError('DSH 未配置访问令牌，请先填 Token', { status: 500, code: 'dsh_missing_token' })
+
+  const url = resolveInspectUrl(config.url)
+  const timeoutMs = Math.min(config.timeoutMs, 30000)
+  const controller = new AbortController()
+  let timedOut = false
+  const timer = setTimeout(() => {
+    timedOut = true
+    controller.abort()
+  }, timeoutMs)
+
+  let response
+  let bodyText = ''
+  try {
+    response = await fetch(url, {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${config.token}`, Accept: 'application/json' },
+      signal: controller.signal
+    })
+    bodyText = await response.text()
+  } catch (error) {
+    if (timedOut) {
+      throw new DshError(`读取 DSH 部署信息超时（${Math.round(timeoutMs / 1000)} 秒）`, {
+        status: 504,
+        code: 'dsh_timeout'
+      })
+    }
+    throw new DshError(`无法连接 DSH 服务（${url}）：${error.message}`, { status: 502, code: 'dsh_unreachable' })
+  } finally {
+    clearTimeout(timer)
+  }
+
+  if (!response.ok) throw upstreamError(response.status, bodyText)
+
+  let data
+  try {
+    data = JSON.parse(bodyText)
+  } catch {
+    throw new DshError(`DSH 返回内容不是合法 JSON：${bodyText.slice(0, 300)}`, {
+      status: 502,
+      code: 'dsh_invalid_json'
+    })
+  }
+  if (typeof data?.code === 'number' && data.code !== 0) {
+    throw new DshError(`DSH 部署信息读取失败（code ${data.code}）：${String(data?.msg ?? '').slice(0, 200)}`, {
+      status: data.code === -2 ? 500 : 502,
+      code: data.code === -2 ? 'dsh_missing_token' : 'dsh_inspect_failed'
+    })
+  }
+  return data?.data ?? {}
+}
+
+// 可用模型列表，元素是插件要求的 "provider/model" 字符串
+export async function listDshModels(config = dshConfig()) {
+  const info = await inspectDsh({ config })
+  const models = Array.isArray(info?.models) ? info.models : []
+  return models
+    .map((item) => (typeof item === 'string' ? item : item?.id))
+    .filter(Boolean)
+    .map((id) => String(id))
 }

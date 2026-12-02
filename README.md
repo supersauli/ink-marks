@@ -68,13 +68,17 @@ npm start     # 构建前端 + 启动服务，只有这一个地址
 
    只要设置了 `DSH_API_URL`，所有对话 / 精修 / 续写请求都会走 DSH。
 
-2. **设置界面**（日常用这个）：右上角「⚙ 设置 → 服务商与模型」，左下角「新增服务商」里选 **DSH（dsh-api-expand）**，Base URL 填 DSH 地址（如 `http://192.168.1.10:3080`），Token 填在 API Key 那一栏，保存即可。创建时会自动预置一个「DSH 默认模型」（模型名 `auto`，请求里不传 `model`）；把模型名改成 DSH 支持的真实名称（如 `deepseek-chat`），它就会作为请求体的 `model` 传过去。已有服务商也能把「接口类型」从 OpenAI 兼容切换为 DSH 插件接口。DSH 没有 `/models` 接口，所以「测试连接 / 拉取模型列表」在这类服务商下会隐藏，保存后直接在对话里发一句即可验证 Token。
+2. **设置界面**（日常用这个）：右上角「⚙ 设置 → 服务商与模型」，左下角「新增服务商」里选 **DSH（dsh-api-expand）**，Base URL 填 DSH 地址（如 `http://192.168.1.10:3080`），Token 填在 API Key 那一栏，保存即可。创建时会自动预置一个「DSH 默认模型」（模型名 `auto`，请求里不传 `model`，由 DSH 用它的默认模型）。已有服务商也能把「接口类型」从 OpenAI 兼容切换为 DSH 插件接口。
+
+   **模型名必须写成 `provider/model`**（插件的规定），例如 `opencode/deepseek-v4.1-flash`、`opencode/deepseek-v4-pro`。不知道有哪些可选？点该服务商的「拉取模型列表」或「测试连接」——后端会调 `GET /api-expand/inspect` 把 `models` 全列出来（插件没加载时会直接报错，见下）。`provider` 是本机 DSH 里配置的服务商 id，可在 `dsh --profile web --dump-config` 的 `llm-pi-ai.providers` 下查到。
+
+   > 插件必须装在**当前运行的 profile** 上。`dsh web` 默认用 `web` profile，装完要重启 `dsh web`：`dsh plugin --profile web add dsh-api-expand`（或在 DSH Web 的「设置 → 插件」里安装）。装在 desktop profile 里的插件对 `dsh web` 不生效，接口会返回 404/405。装好后 `/api-expand/inspect` 能返回 `code 0` 就说明宿主侧已挂载。
 
 调用细节：
 
-- 请求：`POST <DSH_API_URL>/api-expand/run`，头 `Authorization: Bearer <Token>`、`Content-Type: application/json`，体 `{ "prompt": "...", "model": "..." }`（`model` 仅在配置了真实模型名时携带；模型名写 `auto` / `default` 表示用 DSH 自己的默认模型）。多轮 `messages` 会按「【系统设定】/【用户】/【助手】」分段拼成单个 `prompt`。
-- 响应：从返回 JSON 里递归提取最终回复文本，兼容 `reply` / `text` / `output` / `content` / `result` / `data.text` / `choices[0].message.content` 等常见字段；取不到时返回 502 并带上原始响应前 300 字，方便对齐插件实际字段。
-- 异常：Token 缺失 → 500；鉴权失败（401/403）→ 502 并提示检查 Token；接口 404 → 502 并提示地址应以 `/api-expand/run` 结尾；限流 429 → 503；超时 → 504；连不上 / 返回非 JSON / 解析不到文本 → 502。流式接口出错时会下发 `{"error": "..."}` 事件，前端照常显示红色错误提示。
+- 请求：`POST <DSH_API_URL>/api-expand/run`，头 `Authorization: Bearer <Token>`、`Content-Type: application/json`，体 `{ "prompt": "...", "model": "..." }`。`model` 是插件的 `provider/model` 格式，仅在配置了真实模型名时携带；写 `auto` / `default` 表示不指定，用 DSH 自己的默认模型。多轮 `messages` 会按「【系统设定】/【用户】/【助手】」分段拼成单个 `prompt`。
+- 返回：插件统一回 `{ code, msg, data }`，正文在 `data.reply`；`code 0` 才算成功，`-1` 为参数或执行错误，`-2` 为宿主没配 token。服务端从 `data.reply`（并兼容 `reply` / `text` / `output` / `content` / `result` / `choices[0].message.content` 等）取文本，取不到时返回 502 并带上原始响应前 300 字。
+- 异常：Token 缺失 → 500；401 + `code -2` → 500 提示去 DSH 面板配 token；401/403 其他 → 502 提示 Token 无效；404 → 502（地址或插件没装）；405 → 502（插件没装在当前 profile）；限流 429 → 503；超时 → 504；连不上 / 非 JSON / 空回复 → 502。流式接口出错时会下发 `{"error": "..."}` 事件，前端照常显示红色错误提示。
 
 ## 使用流程
 
