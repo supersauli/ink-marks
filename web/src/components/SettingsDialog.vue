@@ -14,11 +14,19 @@ const buildTime = typeof __BUILD_TIME__ === 'string' ? __BUILD_TIME__ : '开发�
 const selectedId = ref(settings.providers[0]?.id ?? '')
 const provider = computed(() => settings.providers.find((item) => item.id === selectedId.value) ?? null)
 
-const form = reactive({ name: '', baseUrl: '', apiKey: '', extraHeaders: '{}' })
+const form = reactive({ name: '', baseUrl: '', apiKey: '', apiType: 'openai', extraHeaders: '{}' })
 const showKey = ref(false)
 const savingProvider = ref(false)
 const formError = ref('')
 const flashMessage = ref('')
+
+// 接口类型：openai = 原来的 OpenAI 兼容 /chat/completions；dsh = DSH 的 dsh-api-expand 插件
+const API_TYPES = [
+  { value: 'openai', label: 'OpenAI 兼容接口' },
+  { value: 'dsh', label: 'DSH 插件接口（dsh-api-expand）' }
+]
+// 用表单里的值判断，切换下拉立即生效，不必先保存
+const isDsh = computed(() => form.apiType === 'dsh')
 
 let flashTimer: number | null = null
 function flash(text: string) {
@@ -60,6 +68,7 @@ watch(
     form.name = provider.value?.name ?? ''
     form.baseUrl = provider.value?.baseUrl ?? ''
     form.apiKey = provider.value?.apiKey ?? ''
+    form.apiType = provider.value?.apiType || 'openai'
     form.extraHeaders = provider.value?.extraHeaders || '{}'
     formError.value = ''
     testInfo.value = ''
@@ -71,7 +80,11 @@ watch(
 
 // 新建服务商 ---------------------------------------------------------------
 const presetIndex = ref(0)
-const newProvider = reactive({ name: PROVIDER_PRESETS[0].name, baseUrl: PROVIDER_PRESETS[0].baseUrl })
+const newProvider = reactive({
+  name: PROVIDER_PRESETS[0].name,
+  baseUrl: PROVIDER_PRESETS[0].baseUrl,
+  apiType: PROVIDER_PRESETS[0].apiType ?? 'openai'
+})
 const creating = ref(false)
 
 function applyPreset(index: number) {
@@ -79,6 +92,7 @@ function applyPreset(index: number) {
   const preset = PROVIDER_PRESETS[index]
   newProvider.name = preset.name
   newProvider.baseUrl = preset.baseUrl
+  newProvider.apiType = preset.apiType ?? 'openai'
 }
 
 async function createProvider() {
@@ -86,12 +100,18 @@ async function createProvider() {
   creating.value = true
   formError.value = ''
   try {
+    const fallbackUrl = newProvider.apiType === 'dsh' ? 'http://127.0.0.1:3080' : 'https://api.openai.com/v1'
     const created = await settings.createProvider({
       name: newProvider.name.trim(),
-      baseUrl: newProvider.baseUrl.trim() || 'https://api.openai.com/v1'
+      baseUrl: newProvider.baseUrl.trim() || fallbackUrl,
+      apiType: newProvider.apiType
     })
     selectedId.value = created.id
-    flash('已创建服务商，接着填写 API Key 并添加模型')
+    flash(
+      newProvider.apiType === 'dsh'
+        ? '已创建 DSH 服务商，接着填 Token 即可对话（模型已预置为「DSH 默认模型」）'
+        : '已创建服务商，接着填写 API Key 并添加模型'
+    )
   } catch (error) {
     formError.value = (error as Error).message
   } finally {
@@ -109,6 +129,7 @@ async function saveProviderForm() {
       name: form.name.trim() || provider.value.name,
       baseUrl: form.baseUrl.trim(),
       apiKey: form.apiKey,
+      apiType: form.apiType,
       extraHeaders: form.extraHeaders.trim() || '{}'
     })
     flash('服务商已保存')
@@ -303,7 +324,10 @@ function close() {
                 :class="{ active: item.id === selectedId }"
                 @click="selectedId = item.id"
               >
-                <span class="provider-name">{{ item.name }}</span>
+                <span class="provider-name">
+                  {{ item.name }}
+                  <span v-if="item.apiType === 'dsh'" class="tag-dsh">DSH</span>
+                </span>
                 <span class="provider-meta">{{ item.models.length }} 个模型</span>
               </button>
               <div v-if="!settings.providers.length" class="empty-state">还没有服务商，先在下面新增一个。</div>
@@ -339,7 +363,9 @@ function close() {
               <div class="detail-head">
                 <div>
                   <div class="detail-title">{{ provider.name }}</div>
-                  <div class="detail-sub">OpenAI 兼容接口 · 支持流式输出</div>
+                  <div class="detail-sub">
+                    {{ isDsh ? 'DSH 插件接口 · 非流式，一次返回本轮完整结果' : 'OpenAI 兼容接口 · 支持流式输出' }}
+                  </div>
                 </div>
                 <button class="btn btn-danger btn-sm" @click="removeProvider">删除服务商</button>
               </div>
@@ -350,23 +376,33 @@ function close() {
                   <input v-model="form.name" class="input" placeholder="DeepSeek" />
                 </label>
                 <label class="field">
-                  <span class="label">Base URL</span>
-                  <input v-model="form.baseUrl" class="input" placeholder="https://api.deepseek.com/v1" />
+                  <span class="label">接口类型</span>
+                  <select v-model="form.apiType" class="select">
+                    <option v-for="type in API_TYPES" :key="type.value" :value="type.value">{{ type.label }}</option>
+                  </select>
                 </label>
-                <label class="field span-2">
-                  <span class="label">API Key</span>
+                <label class="field">
+                  <span class="label">Base URL</span>
+                  <input
+                    v-model="form.baseUrl"
+                    class="input"
+                    :placeholder="isDsh ? 'http://192.168.1.10:3080' : 'https://api.deepseek.com/v1'"
+                  />
+                </label>
+                <label class="field">
+                  <span class="label">{{ isDsh ? 'Token' : 'API Key' }}</span>
                   <div class="key-row">
                     <input
                       v-model="form.apiKey"
                       class="input"
                       :type="showKey ? 'text' : 'password'"
-                      placeholder="sk-…（本地模型可留空）"
+                      :placeholder="isDsh ? 'DSH 的 Bearer Token' : 'sk-…（本地模型可留空）'"
                       autocomplete="off"
                     />
                     <button class="btn btn-sm" @click="showKey = !showKey">{{ showKey ? '隐藏' : '显示' }}</button>
                   </div>
                 </label>
-                <label class="field span-2">
+                <label v-if="!isDsh" class="field span-2">
                   <span class="label">额外请求头（JSON，可留空）</span>
                   <textarea
                     v-model="form.extraHeaders"
@@ -381,13 +417,18 @@ function close() {
                 <button class="btn btn-primary" :disabled="savingProvider" @click="saveProviderForm">
                   {{ savingProvider ? '保存中…' : '保存服务商' }}
                 </button>
-                <button class="btn" :disabled="testing" @click="testConnection">
-                  {{ testing ? '测试中…' : '测试连接' }}
-                </button>
-                <button class="btn" :disabled="remoteLoading" @click="loadRemoteModels">
-                  {{ remoteLoading ? '拉取中…' : '拉取模型列表' }}
-                </button>
+                <template v-if="!isDsh">
+                  <button class="btn" :disabled="testing" @click="testConnection">
+                    {{ testing ? '测试中…' : '测试连接' }}
+                  </button>
+                  <button class="btn" :disabled="remoteLoading" @click="loadRemoteModels">
+                    {{ remoteLoading ? '拉取中…' : '拉取模型列表' }}
+                  </button>
+                </template>
                 <span v-if="testInfo" class="test-info">{{ testInfo }}</span>
+                <span v-else-if="isDsh" class="test-info">
+                  DSH 插件没有 /models 接口，保存后直接在对话里发一句即可验证 Token。
+                </span>
               </div>
 
               <hr class="divider" />
@@ -395,7 +436,13 @@ function close() {
               <div class="models-head">
                 <div>
                   <div class="detail-title">模型</div>
-                  <div class="detail-sub">对话与改写时可随时在顶栏切换模型</div>
+                  <div class="detail-sub">
+                    {{
+                      isDsh
+                        ? '模型名会作为请求体里的 model 传给 DSH；填 auto 表示用 DSH 默认模型'
+                        : '对话与改写时可随时在顶栏切换模型'
+                    }}
+                  </div>
                 </div>
               </div>
 
@@ -436,7 +483,7 @@ function close() {
                         @blur="saveModelRow(model.id)"
                       />
                     </div>
-                    <div class="model-line">
+                    <div v-if="!isDsh" class="model-line">
                       <input
                         v-if="modelEdits[model.id]"
                         v-model="modelEdits[model.id].extraBody"
@@ -494,7 +541,11 @@ function close() {
               </div>
 
               <div class="add-model">
-                <input v-model="newModel.name" class="input" placeholder="模型名称，如 deepseek-chat" />
+                <input
+                  v-model="newModel.name"
+                  class="input"
+                  :placeholder="isDsh ? '模型名称，如 deepseek-chat（填 auto 用默认）' : '模型名称，如 deepseek-chat'"
+                />
                 <input v-model="newModel.displayName" class="input" placeholder="显示名称（可留空）" />
                 <label class="param">
                   <span class="label">温度</span>
@@ -576,6 +627,20 @@ function close() {
 .model-extra {
   font-size: 11px;
   font-family: var(--font-mono, ui-monospace, monospace);
+}
+.tag-dsh {
+  margin-left: 6px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  vertical-align: 1px;
+}
+.form-grid .select {
+  font-size: 12.5px;
 }
 .head-tabs {
   display: flex;

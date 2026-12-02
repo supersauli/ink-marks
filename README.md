@@ -68,11 +68,11 @@ npm start     # 构建前端 + 启动服务，只有这一个地址
 
    只要设置了 `DSH_API_URL`，所有对话 / 精修 / 续写请求都会走 DSH。
 
-2. **服务商配置**：通过 `POST /api/providers` 建一个 `apiType = "dsh"` 的服务商（`baseUrl` 填 DSH 地址、`apiKey` 填 Token），再给它添加模型；选中该模型时走 DSH。DSH 没有 `/models` 接口，模型名需要手填，「拉取模型列表」会直接提示这一点。
+2. **设置界面**（日常用这个）：右上角「⚙ 设置 → 服务商与模型」，左下角「新增服务商」里选 **DSH（dsh-api-expand）**，Base URL 填 DSH 地址（如 `http://192.168.1.10:3080`），Token 填在 API Key 那一栏，保存即可。创建时会自动预置一个「DSH 默认模型」（模型名 `auto`，请求里不传 `model`）；把模型名改成 DSH 支持的真实名称（如 `deepseek-chat`），它就会作为请求体的 `model` 传过去。已有服务商也能把「接口类型」从 OpenAI 兼容切换为 DSH 插件接口。DSH 没有 `/models` 接口，所以「测试连接 / 拉取模型列表」在这类服务商下会隐藏，保存后直接在对话里发一句即可验证 Token。
 
 调用细节：
 
-- 请求：`POST <DSH_API_URL>/api-expand/run`，头 `Authorization: Bearer <Token>`、`Content-Type: application/json`，体 `{ "prompt": "...", "model": "..." }`（`model` 仅在配置了模型名时携带）。多轮 `messages` 会按「【系统设定】/【用户】/【助手】」分段拼成单个 `prompt`。
+- 请求：`POST <DSH_API_URL>/api-expand/run`，头 `Authorization: Bearer <Token>`、`Content-Type: application/json`，体 `{ "prompt": "...", "model": "..." }`（`model` 仅在配置了真实模型名时携带；模型名写 `auto` / `default` 表示用 DSH 自己的默认模型）。多轮 `messages` 会按「【系统设定】/【用户】/【助手】」分段拼成单个 `prompt`。
 - 响应：从返回 JSON 里递归提取最终回复文本，兼容 `reply` / `text` / `output` / `content` / `result` / `data.text` / `choices[0].message.content` 等常见字段；取不到时返回 502 并带上原始响应前 300 字，方便对齐插件实际字段。
 - 异常：Token 缺失 → 500；鉴权失败（401/403）→ 502 并提示检查 Token；接口 404 → 502 并提示地址应以 `/api-expand/run` 结尾；限流 429 → 503；超时 → 504；连不上 / 返回非 JSON / 解析不到文本 → 502。流式接口出错时会下发 `{"error": "..."}` 事件，前端照常显示红色错误提示。
 

@@ -4,7 +4,7 @@ import { mapChatMessage } from '../mappers.js'
 import { newId, now, str, int, parseObj } from '../util.js'
 import { attachContext, attachTiming, estimateUsage, guessContextLength, normalizeUsage } from '../usage.js'
 import { buildHeaders, resolveEndpoint } from '../llm.js'
-import { DshError, buildPrompt, callDshExpand, dshConfig, normalizeMessages } from '../dsh.js'
+import { DshError, buildPrompt, callDshExpand, dshConfig, normalizeDshModel, normalizeMessages } from '../dsh.js'
 
 const router = Router()
 const SCENES = new Set(['chat', 'refine', 'append', 'summary', 'outline', 'other'])
@@ -45,7 +45,7 @@ function dshOptionsFor(row) {
   return dshConfig({
     baseUrl: fromProvider ? row.base_url : '',
     token: fromProvider ? row.api_key : '',
-    model: fromProvider ? row.name : ''
+    model: fromProvider ? normalizeDshModel(row.name) : ''
   })
 }
 

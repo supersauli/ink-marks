@@ -41,6 +41,7 @@ router.post('/providers', async (req, res) => {
   const body = req.body ?? {}
   const t = now()
   const id = newId()
+  const apiType = str(body.apiType, 'openai')
   await db.prepare(
     'INSERT INTO providers (id, name, base_url, api_key, api_type, extra_headers, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
   ).run(
@@ -48,11 +49,18 @@ router.post('/providers', async (req, res) => {
     trimTitle(body.name, '新服务商'),
     str(body.baseUrl, 'https://api.openai.com/v1').trim(),
     str(body.apiKey),
-    str(body.apiType, 'openai'),
+    apiType,
     str(body.extraHeaders, '{}'),
     t,
     t
   )
+  // DSH 插件没有模型列表接口：预置一个「默认模型」占位，建完就能直接对话。
+  // 模型名改成真实名称后会作为请求体的 model 传给 DSH；auto 表示不指定。
+  if (apiType === 'dsh') {
+    await db.prepare(
+      'INSERT INTO models (id, provider_id, name, display_name, temperature, max_tokens, context_length, extra_body, is_default, sort_order) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+    ).run(newId(), id, 'auto', 'DSH 默认模型', 0.7, 4096, 0, '{}', 0, 0)
+  }
   const row = await db.prepare('SELECT * FROM providers WHERE id = ?').get(id)
   res.status(201).json(await providerWithModels(row))
 })

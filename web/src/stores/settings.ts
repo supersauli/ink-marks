@@ -9,10 +9,18 @@ export interface ProviderPreset {
   name: string
   baseUrl: string
   hint: string
+  // 接口类型：openai = OpenAI 兼容 /chat/completions，dsh = DSH 的 dsh-api-expand 插件
+  apiType?: 'openai' | 'dsh'
 }
 
 export const PROVIDER_PRESETS: ProviderPreset[] = [
   { name: 'DeepSeek', baseUrl: 'https://api.deepseek.com/v1', hint: 'deepseek-chat / deepseek-reasoner' },
+  {
+    name: 'DSH（dsh-api-expand）',
+    baseUrl: 'http://127.0.0.1:3080',
+    hint: 'DSH 插件接口 · Base URL 填 DSH 主机地址，API Key 填 Token',
+    apiType: 'dsh'
+  },
   { name: 'OpenAI', baseUrl: 'https://api.openai.com/v1', hint: 'gpt-4o / gpt-4o-mini' },
   {
     name: 'SenseNova（商汤）',
@@ -102,13 +110,16 @@ export const useSettingsStore = defineStore('settings', () => {
     else providers.value.push(updated)
   }
 
-  async function createProvider(payload: { name: string; baseUrl: string; apiKey?: string }) {
+  async function createProvider(payload: { name: string; baseUrl: string; apiKey?: string; apiType?: string }) {
     const created = await api.createProvider(payload)
     providers.value.push(created)
     return created
   }
 
-  async function saveProvider(id: string, patch: { name?: string; baseUrl?: string; apiKey?: string; extraHeaders?: string }) {
+  async function saveProvider(
+    id: string,
+    patch: { name?: string; baseUrl?: string; apiKey?: string; apiType?: string; extraHeaders?: string }
+  ) {
     const updated = await api.updateProvider(id, patch)
     replaceProvider(updated)
     ensureSelection()

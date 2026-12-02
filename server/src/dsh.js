@@ -60,6 +60,13 @@ export function dshConfig(override = {}) {
   }
 }
 
+// 模型名留空或写成 auto / default 时表示「不指定模型」，交给 DSH 用它自己的默认模型
+export function normalizeDshModel(name) {
+  const value = String(name ?? '').trim()
+  if (!value) return ''
+  return ['auto', 'default', 'dsh', 'dsh-api-expand'].includes(value.toLowerCase()) ? '' : value
+}
+
 // 把 OpenAI 风格的 messages 规范化：过滤空内容、非法角色一律按 user 处理
 export function normalizeMessages(messages = []) {
   return (Array.isArray(messages) ? messages : [])
