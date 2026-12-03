@@ -45,7 +45,8 @@ function dshOptionsFor(row) {
   return dshConfig({
     baseUrl: fromProvider ? row.base_url : '',
     token: fromProvider ? row.api_key : '',
-    model: fromProvider ? normalizeDshModel(row.name) : ''
+    model: fromProvider ? normalizeDshModel(row.name) : '',
+    preset: fromProvider ? str(row.preset) : ''
   })
 }
 
@@ -62,7 +63,7 @@ async function loadChatModel(modelId) {
   if (!modelId) return null
   return await db
     .prepare(
-      `SELECT m.*, p.base_url, p.api_key, p.extra_headers, p.api_type, p.name AS provider_name
+      `SELECT m.*, p.base_url, p.api_key, p.extra_headers, p.api_type, p.preset, p.name AS provider_name
        FROM models m JOIN providers p ON p.id = m.provider_id WHERE m.id = ?`
     )
     .get(modelId)
@@ -70,7 +71,7 @@ async function loadChatModel(modelId) {
 
 // DSH 通道：上游是非流式的，一次返回完整结果。
 // 为了不破坏前端已实现的 SSE 协议，这里仍然按 SSE 下发：一次性吐 delta，再补 usage 与 done。
-async function handleDshStream(res, { list, prompt, config, modelName, projectId, scene, row, workspace }) {
+async function handleDshStream(res, { list, prompt, config, modelName, projectId, scene, row, workspace, preset }) {
   const startedAt = Date.now()
   const controller = new AbortController()
   res.on('close', () => {
@@ -93,7 +94,7 @@ async function handleDshStream(res, { list, prompt, config, modelName, projectId
   }, 15000)
 
   try {
-    const result = await callDshExpand({ prompt, model: config.model, config, workspace, signal: controller.signal })
+    const result = await callDshExpand({ prompt, model: config.model, config, workspace, preset, signal: controller.signal })
     send({ delta: result.text })
     const usage = buildDshUsage({
       messages: list,
@@ -188,6 +189,7 @@ router.post('/chat/expand', async (req, res) => {
       model: config.model,
       config,
       workspace: str(body.workspace),
+      preset: str(body.preset),
       signal: controller.signal
     })
     const usage = buildDshUsage({
@@ -249,7 +251,8 @@ router.post('/chat/stream', async (req, res) => {
       projectId,
       scene,
       row,
-      workspace: str(body.workspace)
+      workspace: str(body.workspace),
+      preset: str(body.preset)
     })
   }
 

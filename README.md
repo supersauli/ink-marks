@@ -74,9 +74,11 @@ npm start     # 构建前端 + 启动服务，只有这一个地址
 
    > 插件必须装在**当前运行的 profile** 上。`dsh web` 默认用 `web` profile，装完要重启 `dsh web`：`dsh plugin --profile web add dsh-api-expand`（或在 DSH Web 的「设置 → 插件」里安装）。装在 desktop profile 里的插件对 `dsh web` 不生效，接口会返回 404/405。装好后 `/api-expand/inspect` 能返回 `code 0` 就说明宿主侧已挂载。
 
+   **Agent 运行模式**：服务商详情里有「运行模式（Preset）」下拉，可选 `standard`（标准）、`ptc`（程序化工具调用）、`minimal`（极简）、`cordis`、`unrestricted`（无限制）、`liangshen`、`redteam`，留空表示用 DSH 当前默认模式。可选项是点「拉取模型列表」时从 DSH 实时读回来的（`/api-expand/inspect` 的 `presets`），因此 DSH 端新增模式后这里会自动出现。也可在服务端用 `DSH_PRESET` 设全局默认值。模式在每次对话的请求体里以 `preset` 字段下发，单个请求也能带 `preset` 临时覆盖。
+
 调用细节：
 
-- 请求：`POST <DSH_API_URL>/api-expand/run`，头 `Authorization: Bearer <Token>`、`Content-Type: application/json`，体 `{ "prompt": "...", "model": "...", "workspace": "..." }`。`model` 是插件的 `provider/model` 格式，仅在配置了真实模型名时携带；写 `auto` / `default` 表示不指定，用 DSH 自己的默认模型。`workspace` 取 `DSH_WORKSPACE`（或请求体里的 `workspace`），都没有就自动用系统临时目录下的 `dsh-api-expand-workspace`——插件的 api-expand 部署没有默认工作区时会强制要求这个字段。多轮 `messages` 会按「【系统设定】/【用户】/【助手】」分段拼成单个 `prompt`。
+- 请求：`POST <DSH_API_URL>/api-expand/run`，头 `Authorization: Bearer <Token>`、`Content-Type: application/json`，体 `{ "prompt": "...", "model": "...", "workspace": "...", "preset": "..." }`。`model` 是插件的 `provider/model` 格式，仅在配置了真实模型名时携带；写 `auto` / `default` 表示不指定，用 DSH 自己的默认模型。`preset` 是 Agent 运行模式（见上），留空则不写这个字段。`workspace` 取 `DSH_WORKSPACE`（或请求体里的 `workspace`），都没有就自动用系统临时目录下的 `dsh-api-expand-workspace`——插件的 api-expand 部署没有默认工作区时会强制要求这个字段。多轮 `messages` 会按「【系统设定】/【用户】/【助手】」分段拼成单个 `prompt`。
 - 返回：插件统一回 `{ code, msg, data }`，正文在 `data.reply`；`code 0` 才算成功，`-1` 为参数或执行错误，`-2` 为宿主没配 token。服务端从 `data.reply`（并兼容 `reply` / `text` / `output` / `content` / `result` / `choices[0].message.content` 等）取文本，取不到时返回 502 并带上原始响应前 300 字。
 - 异常：Token 缺失 → 500；401 + `code -2` → 500 提示去 DSH 面板配 token；401/403 其他 → 502 提示 Token 无效；404 → 502（地址或插件没装）；405 → 502（插件没装在当前 profile）；500 会把插件 `data.error.message` 原文透出（例如 `Insufficient Balance` 这类额度问题）；限流 429 → 503；超时 → 504；连不上 / 非 JSON / 空回复 → 502。流式接口出错时会下发 `{"error": "..."}` 事件，前端照常显示红色错误提示。
 

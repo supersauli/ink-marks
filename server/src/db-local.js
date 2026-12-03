@@ -1,4 +1,4 @@
-import { DatabaseSync } from 'node:sqlite'
+import initSqlJs from 'sql.js'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -7,26 +7,74 @@ import { DEFAULT_TEMPLATES, TEMPLATE_KINDS } from './templateDefaults.js'
 import { guessContextLength } from './usage.js'
 import { setDriver } from './db-adapter.js'
 
+// sql.js 初始化（top-level await，ESM 原生支持）
+const SQL = await initSqlJs()
+
 const here = path.dirname(fileURLToPath(import.meta.url))
-const dataDir = process.env.NOVEL_DATA_DIR || path.resolve(here, '../data')
+const dataDir = process.env.NOVEL_DATA_DIR || path.resolve(process.env.TMPDIR || process.env.TEMP || '/tmp', 'novel-studio-data')
 fs.mkdirSync(dataDir, { recursive: true })
 
 const dbFile = process.env.NOVEL_DB || path.join(dataDir, 'novel.db')
 
-const raw = new DatabaseSync(dbFile)
+// 打开或创建数据库
+let raw
+if (fs.existsSync(dbFile)) {
+  const buf = fs.readFileSync(dbFile)
+  raw = new SQL.Database(buf)
+} else {
+  raw = new SQL.Database()
+}
 
-// 本地驱动：把 node:sqlite 的同步接口包成 Promise，签名与 D1 驱动一致。
-// await 同步值等于值本身，因此业务代码的 await 在本地不改变行为。
+// 持久化到磁盘（sql.js 默认在内存中，需要手动保存）
+function save() {
+  const data = raw.export()
+  fs.writeFileSync(dbFile, Buffer.from(data))
+}
+
+// sql.js Statement 包装成 better-sqlite3 兼容的 get/all/run 接口
+function wrapStmt(rawStmt) {
+  return {
+    get(...args) {
+      rawStmt.bind(args)
+      let result = undefined
+      if (rawStmt.step()) {
+        result = rawStmt.getAsObject()
+      }
+      rawStmt.reset()
+      return result
+    },
+    all(...args) {
+      rawStmt.bind(args)
+      const rows = []
+      while (rawStmt.step()) {
+        rows.push(rawStmt.getAsObject())
+      }
+      rawStmt.reset()
+      return rows
+    },
+    run(...args) {
+      rawStmt.bind(args)
+      while (rawStmt.step()) {}
+      // sql.js 的 changes 必须走 Database.getRowsModified()，且要在 reset 之前读。
+      // 之前恒返回 0，导致所有依赖 result.changes 的删除接口误报 404。
+      const changes = raw.getRowsModified()
+      rawStmt.reset()
+      save() // 写操作后立即持久化
+      return { changes, lastInsertRowid: 0 }
+    }
+  }
+}
+
 const localDriver = {
   prepare(sql) {
     const stmt = raw.prepare(sql)
-    return {
-      get(...args) { return Promise.resolve(stmt.get(...args)) },
-      all(...args) { return Promise.resolve(stmt.all(...args)) },
-      run(...args) { return Promise.resolve(stmt.run(...args)) }
-    }
+    return wrapStmt(stmt)
   },
-  exec(sql) { return Promise.resolve(raw.exec(sql)) }
+  exec(sql) {
+    const result = raw.exec(sql)
+    save() // DDL 执行后也保存
+    return result
+  }
 }
 
 setDriver(localDriver)
@@ -285,6 +333,7 @@ db.exec(`
     api_key TEXT NOT NULL DEFAULT '',
     api_type TEXT NOT NULL DEFAULT 'openai',
     extra_headers TEXT NOT NULL DEFAULT '{}',
+    preset TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
   );
@@ -363,6 +412,8 @@ await ensureColumn('projects', 'style_guide', "TEXT NOT NULL DEFAULT ''")
 // 用量统计：模型上下文窗口、聊天消息上的用量快照
 await ensureColumn('models', 'context_length', 'INTEGER NOT NULL DEFAULT 0')
 await ensureColumn('models', 'extra_body', "TEXT NOT NULL DEFAULT '{}'")
+// DSH Agent 运行模式（standard / ptc / minimal / unrestricted …），仅 DSH 服务商使用
+await ensureColumn('providers', 'preset', "TEXT NOT NULL DEFAULT ''")
 await ensureColumn('chat_messages', 'usage_json', "TEXT NOT NULL DEFAULT ''")
 // 生成速率：调用耗时与首字延迟（旧记录为 0 / NULL，统计时会自动跳过）
 await ensureColumn('llm_usage_logs', 'duration_ms', 'INTEGER NOT NULL DEFAULT 0')

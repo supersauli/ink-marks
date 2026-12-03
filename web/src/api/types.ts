@@ -539,6 +539,8 @@ export interface Provider {
   hasApiKey?: boolean
   apiType: string
   extraHeaders: string
+  // DSH Agent 运行模式（standard / ptc / minimal / cordis / liangshen / redteam / unrestricted）
+  preset?: string
   createdAt: string
   updatedAt: string
   models: Model[]

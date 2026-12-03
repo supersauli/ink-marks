@@ -75,6 +75,9 @@ export function dshConfig(override = {}) {
   const token = String(override.token ?? '').trim() || readEnv('DSH_API_TOKEN', 'DSH_TOKEN')
   const model = String(override.model ?? '').trim() || readEnv('DSH_MODEL')
   const workspace = String(override.workspace ?? '').trim() || readEnv('DSH_WORKSPACE')
+  // Agent 运行模式（standard / ptc / minimal / cordis / liangshen / redteam / unrestricted…）。
+  // 留空表示不传，交给 DSH 用它当前的默认 preset。
+  const preset = String(override.preset ?? '').trim() || readEnv('DSH_PRESET')
   const timeout = int(readEnv('DSH_TIMEOUT_MS'), DEFAULT_TIMEOUT_MS)
 
   return {
@@ -83,6 +86,7 @@ export function dshConfig(override = {}) {
     token,
     model,
     workspace,
+    preset,
     timeoutMs: timeout > 0 ? timeout : DEFAULT_TIMEOUT_MS
   }
 }
@@ -239,13 +243,16 @@ function upstreamError(status, bodyText) {
  * 调用 dsh-api-expand，一次拿到本轮完整回复。
  * @returns {Promise<{text: string, usage: object|null, durationMs: number, raw: any}>}
  */
-export async function callDshExpand({ prompt, model = '', workspace = '', config = dshConfig(), signal } = {}) {
+export async function callDshExpand({ prompt, model = '', workspace = '', preset = '', config = dshConfig(), signal } = {}) {
   const text = String(prompt ?? '').trim()
   if (!text) throw new DshError('对话内容为空，无法请求 DSH', { status: 400, code: 'empty_prompt' })
   if (!config.token) throw new DshError('DSH 未配置访问令牌，请设置 DSH_API_TOKEN', { status: 500, code: 'dsh_missing_token' })
 
   const payload = { prompt: text }
   if (model) payload.model = model
+  // Agent 运行模式：显式 > 配置，留空则不写这个字段，用 DSH 当前默认 preset
+  const mode = String(preset || config.preset || '').trim()
+  if (mode) payload.preset = mode
   // 插件在没有默认工作区时强制要求 workspace，这里按「显式传入 > 配置 > 专用临时目录」兜底
   const dir = String(workspace || config.workspace || '').trim() || defaultWorkspace()
   if (dir) payload.workspace = dir
@@ -413,6 +420,17 @@ export async function listDshModels(config = dshConfig()) {
   const info = await inspectDsh({ config })
   const models = Array.isArray(info?.models) ? info.models : []
   return models
+    .map((item) => (typeof item === 'string' ? item : item?.id))
+    .filter(Boolean)
+    .map((id) => String(id))
+}
+
+// 读取 DSH 当前注册的 Agent 预设（standard / ptc / minimal / unrestricted …）。
+// 供设置界面动态填充「运行模式」下拉，避免把模式名写死在前端。
+export async function listDshPresets(config = dshConfig()) {
+  const info = await inspectDsh({ config })
+  const presets = Array.isArray(info?.presets) ? info.presets : []
+  return presets
     .map((item) => (typeof item === 'string' ? item : item?.id))
     .filter(Boolean)
     .map((id) => String(id))

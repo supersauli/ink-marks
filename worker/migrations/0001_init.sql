@@ -69,6 +69,7 @@ CREATE TABLE providers (
     api_key TEXT NOT NULL DEFAULT '',
     api_type TEXT NOT NULL DEFAULT 'openai',
     extra_headers TEXT NOT NULL DEFAULT '{}',
+    preset TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
   );

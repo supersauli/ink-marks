@@ -249,6 +249,7 @@ export const mapProvider = (row) => ({
   apiKey: maskKey(row.api_key),
   hasApiKey: Boolean(row.api_key),
   apiType: row.api_type,
+  preset: row.preset ?? '',
   extraHeaders: row.extra_headers,
   createdAt: row.created_at,
   updatedAt: row.updated_at

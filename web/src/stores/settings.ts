@@ -110,7 +110,7 @@ export const useSettingsStore = defineStore('settings', () => {
     else providers.value.push(updated)
   }
 
-  async function createProvider(payload: { name: string; baseUrl: string; apiKey?: string; apiType?: string }) {
+  async function createProvider(payload: { name: string; baseUrl: string; apiKey?: string; apiType?: string; preset?: string }) {
     const created = await api.createProvider(payload)
     providers.value.push(created)
     return created
@@ -118,7 +118,7 @@ export const useSettingsStore = defineStore('settings', () => {
 
   async function saveProvider(
     id: string,
-    patch: { name?: string; baseUrl?: string; apiKey?: string; apiType?: string; extraHeaders?: string }
+    patch: { name?: string; baseUrl?: string; apiKey?: string; apiType?: string; extraHeaders?: string; preset?: string }
   ) {
     const updated = await api.updateProvider(id, patch)
     replaceProvider(updated)

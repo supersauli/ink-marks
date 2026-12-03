@@ -2,7 +2,7 @@ import { Router } from 'express'
 import { db } from '../db.js'
 import { mapModel, mapProvider } from '../mappers.js'
 import { newId, now, str, int, boolInt, trimTitle } from '../util.js'
-import { fetchRemoteModels } from '../llm.js'
+import { fetchDshPresets, fetchRemoteModels } from '../llm.js'
 import { isKeyMask } from '../security.js'
 import { guessContextLength } from '../usage.js'
 
@@ -43,7 +43,7 @@ router.post('/providers', async (req, res) => {
   const id = newId()
   const apiType = str(body.apiType, 'openai')
   await db.prepare(
-    'INSERT INTO providers (id, name, base_url, api_key, api_type, extra_headers, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+    'INSERT INTO providers (id, name, base_url, api_key, api_type, extra_headers, preset, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
   ).run(
     id,
     trimTitle(body.name, '新服务商'),
@@ -51,6 +51,7 @@ router.post('/providers', async (req, res) => {
     str(body.apiKey),
     apiType,
     str(body.extraHeaders, '{}'),
+    str(body.preset),
     t,
     t
   )
@@ -69,13 +70,14 @@ router.patch('/providers/:id', async (req, res) => {
   const row = await db.prepare('SELECT * FROM providers WHERE id = ?').get(req.params.id)
   if (!row) return res.status(404).json({ error: '服务商不存在' })
   const body = req.body ?? {}
-  await db.prepare('UPDATE providers SET name = ?, base_url = ?, api_key = ?, api_type = ?, extra_headers = ?, updated_at = ? WHERE id = ?').run(
+  await db.prepare('UPDATE providers SET name = ?, base_url = ?, api_key = ?, api_type = ?, extra_headers = ?, preset = ?, updated_at = ? WHERE id = ?').run(
     body.name === undefined ? row.name : trimTitle(body.name, row.name),
     body.baseUrl === undefined ? row.base_url : str(body.baseUrl, row.base_url).trim(),
     // 前端未改动 Key 时回传掩码占位符，此时保留原 Key，避免把掩码写进库
     body.apiKey === undefined || isKeyMask(body.apiKey) ? row.api_key : str(body.apiKey, row.api_key),
     body.apiType === undefined ? row.api_type : str(body.apiType, row.api_type),
     body.extraHeaders === undefined ? row.extra_headers : str(body.extraHeaders, row.extra_headers),
+    body.preset === undefined ? row.preset : str(body.preset),
     now(),
     row.id
   )
@@ -97,7 +99,9 @@ router.post('/providers/:id/remote-models', async (req, res, next) => {
     // 掩码占位符表示「用已保存的 Key」，传 undefined 让服务端取库里的真实值
     const effectiveKey = isKeyMask(apiKey) ? undefined : (typeof apiKey === 'string' && apiKey ? apiKey : undefined)
     const models = await fetchRemoteModels(row, effectiveKey)
-    res.json({ models })
+    // DSH 服务商顺便返回当前注册的 Agent 模式，供设置界面动态填充下拉
+    const presets = row.api_type === 'dsh' ? await fetchDshPresets(row, effectiveKey).catch(() => []) : []
+    res.json({ models, presets })
   } catch (error) {
     res.status(400).json({ error: error.message || '拉取模型列表失败' })
   }

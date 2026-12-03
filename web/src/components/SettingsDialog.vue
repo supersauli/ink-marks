@@ -14,7 +14,7 @@ const buildTime = typeof __BUILD_TIME__ === 'string' ? __BUILD_TIME__ : '开发�
 const selectedId = ref(settings.providers[0]?.id ?? '')
 const provider = computed(() => settings.providers.find((item) => item.id === selectedId.value) ?? null)
 
-const form = reactive({ name: '', baseUrl: '', apiKey: '', apiType: 'openai', extraHeaders: '{}' })
+const form = reactive({ name: '', baseUrl: '', apiKey: '', apiType: 'openai', extraHeaders: '{}', preset: '' })
 const showKey = ref(false)
 const savingProvider = ref(false)
 const formError = ref('')
@@ -25,8 +25,41 @@ const API_TYPES = [
   { value: 'openai', label: 'OpenAI 兼容接口' },
   { value: 'dsh', label: 'DSH 插件接口（dsh-api-expand）' }
 ]
+// DSH Agent 运行模式。前 4 个是 DSH 内置；后几个由社区插件提供，
+// 取决于 DSH 端是否注册了该 preset（以「拉取模型列表」返回的 presets 为准）。
+const DSH_PRESETS = [
+  { value: '', label: 'DSH 默认模式（不指定）' },
+  { value: 'standard', label: '标准模式 standard' },
+  { value: 'ptc', label: 'PTC 模式（程序化工具调用）' },
+  { value: 'minimal', label: '极简模式 minimal' },
+  { value: 'cordis', label: 'Cordis 模式' },
+  { value: 'unrestricted', label: '无限制模式 unrestricted' },
+  { value: 'liangshen', label: '梁神模式' },
+  { value: 'redteam', label: '红队模式' }
+]
 // 用表单里的值判断，切换下拉立即生效，不必先保存
 const isDsh = computed(() => form.apiType === 'dsh')
+// 已知模式的中文名；拉取模型列表后，DSH 实际注册的模式会动态并入
+const PRESET_LABELS: Record<string, string> = {
+  standard: '标准模式',
+  ptc: 'PTC 模式（程序化工具调用）',
+  minimal: '极简模式',
+  cordis: 'Cordis 模式',
+  unrestricted: '无限制模式',
+  liangshen: '梁神模式',
+  redteam: '红队模式'
+}
+const presetOptions = computed(() => {
+  // 先放静态顺序，再补上 DSH 返回但静态表里没有的自定义模式
+  const ids = new Set(DSH_PRESETS.map((p) => p.value).filter(Boolean))
+  const options = DSH_PRESETS.map((p) => ({ ...p }))
+  for (const id of remotePresets.value) {
+    if (ids.has(id)) continue
+    ids.add(id)
+    options.push({ value: id, label: `${PRESET_LABELS[id] ?? id} ${id}` })
+  }
+  return options
+})
 
 let flashTimer: number | null = null
 function flash(text: string) {
@@ -39,6 +72,8 @@ function flash(text: string) {
 
 const testInfo = ref('')
 const remoteList = ref<string[]>([])
+// DSH 拉取模型列表时一并带回当前注册的 Agent 模式，动态补全下拉
+const remotePresets = ref<string[]>([])
 
 interface ModelEdit {
   name: string
@@ -70,9 +105,11 @@ watch(
     form.apiKey = provider.value?.apiKey ?? ''
     form.apiType = provider.value?.apiType || 'openai'
     form.extraHeaders = provider.value?.extraHeaders || '{}'
+    form.preset = provider.value?.preset || ''
     formError.value = ''
     testInfo.value = ''
     remoteList.value = []
+    remotePresets.value = []
     resetModelEdits()
   },
   { immediate: true }
@@ -130,7 +167,8 @@ async function saveProviderForm() {
       baseUrl: form.baseUrl.trim(),
       apiKey: form.apiKey,
       apiType: form.apiType,
-      extraHeaders: form.extraHeaders.trim() || '{}'
+      extraHeaders: form.extraHeaders.trim() || '{}',
+      preset: form.preset
     })
     flash('服务商已保存')
   } catch (error) {
@@ -178,7 +216,9 @@ async function loadRemoteModels() {
     const result = await settings.remoteModels(provider.value.id, form.apiKey || undefined)
     const existing = new Set(provider.value.models.map((model) => model.name))
     remoteList.value = result.models.filter((name) => !existing.has(name))
-    testInfo.value = `拉取到 ${result.models.length} 个模型，${remoteList.value.length} 个尚未添加`
+    if (result.presets?.length) remotePresets.value = result.presets
+    const presetTip = result.presets?.length ? `，${result.presets.length} 种运行模式` : ''
+    testInfo.value = `拉取到 ${result.models.length} 个模型，${remoteList.value.length} 个尚未添加${presetTip}`
   } catch (error) {
     testInfo.value = `拉取失败：${(error as Error).message}`
   } finally {
@@ -379,6 +419,12 @@ function close() {
                   <span class="label">接口类型</span>
                   <select v-model="form.apiType" class="select">
                     <option v-for="type in API_TYPES" :key="type.value" :value="type.value">{{ type.label }}</option>
+                  </select>
+                </label>
+                <label v-if="isDsh" class="field">
+                  <span class="label">运行模式（Preset）</span>
+                  <select v-model="form.preset" class="select">
+                    <option v-for="p in presetOptions" :key="p.value" :value="p.value">{{ p.label }}</option>
                   </select>
                 </label>
                 <label class="field">

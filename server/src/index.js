@@ -57,7 +57,11 @@ app.use('/api', (req, res) => {
   res.status(404).json({ error: '接口不存在' })
 })
 
-const webDist = path.resolve(here, '../../web/dist')
+// 优先匹配本地开发路径 (server/src -> web/dist)，其次匹配部署打包路径 (dist/src -> dist/web/dist)
+let webDist = path.resolve(here, '../../web/dist')
+if (!fs.existsSync(webDist)) {
+  webDist = path.resolve(here, '../web/dist')
+}
 if (fs.existsSync(webDist)) {
   app.use(express.static(webDist))
   app.get('*', (req, res, next) => {
@@ -74,7 +78,7 @@ app.use((error, req, res, next) => {
 })
 
 const port = Number(process.env.PORT) || 8787
-app.listen(port, '127.0.0.1', () => {
+app.listen(port, '0.0.0.0', () => {
   console.log(`[novel-studio] api listening on http://127.0.0.1:${port}`)
   if (fs.existsSync(webDist)) console.log(`[novel-studio] serving web build from ${webDist}`)
 })

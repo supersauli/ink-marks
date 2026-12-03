@@ -23,6 +23,16 @@ async function ensureSchema(DB) {
           throw new Error(`第 ${i + 1}/${statements.length} 条建表语句失败: ${e.message}`)
         }
       }
+      // 老库补列：重复执行时 D1 报 duplicate column，属预期，直接忽略
+      for (const alter of [
+        'ALTER TABLE providers ADD COLUMN preset TEXT NOT NULL DEFAULT \'\''
+      ]) {
+        try {
+          await DB.prepare(alter).run()
+        } catch (e) {
+          if (!/duplicate column/i.test(e.message)) throw e
+        }
+      }
     })().catch((e) => {
       schemaReady = null // 失败则下次请求重试
       throw e

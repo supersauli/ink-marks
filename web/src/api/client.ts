@@ -390,9 +390,9 @@ export const api = {
 
   // ---------- 模型配置 ----------
   listProviders: () => request<Provider[]>('/providers'),
-  createProvider: (payload: { name: string; baseUrl: string; apiKey?: string; apiType?: string; extraHeaders?: string }) =>
+  createProvider: (payload: { name: string; baseUrl: string; apiKey?: string; apiType?: string; extraHeaders?: string; preset?: string }) =>
     request<Provider>('/providers', { method: 'POST', body: JSON.stringify(payload) }),
-  updateProvider: (id: string, patch: { name?: string; baseUrl?: string; apiKey?: string; apiType?: string; extraHeaders?: string }) =>
+  updateProvider: (id: string, patch: { name?: string; baseUrl?: string; apiKey?: string; apiType?: string; extraHeaders?: string; preset?: string }) =>
     request<Provider>(`/providers/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }),
   deleteProvider: (id: string) => request<{ ok: boolean }>(`/providers/${id}`, { method: 'DELETE' }),
   testProvider: (id: string, apiKey?: string) =>
@@ -401,7 +401,7 @@ export const api = {
       body: JSON.stringify({ apiKey })
     }),
   fetchRemoteModels: (id: string, apiKey?: string) =>
-    request<{ models: string[] }>(`/providers/${id}/remote-models`, { method: 'POST', body: JSON.stringify({ apiKey }) }),
+    request<{ models: string[]; presets?: string[] }>(`/providers/${id}/remote-models`, { method: 'POST', body: JSON.stringify({ apiKey }) }),
   createModel: (payload: { providerId: string; name: string; displayName?: string; temperature?: number; maxTokens?: number; contextLength?: number; extraBody?: string; isDefault?: boolean }) =>
     request<Model>('/models', { method: 'POST', body: JSON.stringify(payload) }),
   updateModel: (id: string, patch: { name?: string; displayName?: string; temperature?: number; maxTokens?: number; contextLength?: number; extraBody?: string; isDefault?: boolean }) =>

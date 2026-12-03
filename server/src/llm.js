@@ -1,5 +1,5 @@
 import { parseObj } from './util.js'
-import { dshConfig, listDshModels } from './dsh.js'
+import { dshConfig, listDshModels, listDshPresets } from './dsh.js'
 
 export function resolveEndpoint(baseUrl, endpoint) {
   let base = String(baseUrl ?? '')
@@ -23,6 +23,13 @@ export function buildHeaders(provider, apiKey) {
     if (typeof value === 'string' && name.trim()) headers[name.trim()] = value
   }
   return headers
+}
+
+// DSH 服务商当前注册的 Agent 运行模式；非 DSH 返回空数组
+export async function fetchDshPresets(provider, apiKey) {
+  if (String(provider?.api_type ?? '') !== 'dsh') return []
+  const config = dshConfig({ baseUrl: provider.base_url, token: apiKey ?? provider.api_key })
+  return await listDshPresets(config)
 }
 
 export async function fetchRemoteModels(provider, apiKey) {
