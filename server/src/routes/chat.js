@@ -70,7 +70,7 @@ async function loadChatModel(modelId) {
 
 // DSH 通道：上游是非流式的，一次返回完整结果。
 // 为了不破坏前端已实现的 SSE 协议，这里仍然按 SSE 下发：一次性吐 delta，再补 usage 与 done。
-async function handleDshStream(res, { list, prompt, config, modelName, projectId, scene, row }) {
+async function handleDshStream(res, { list, prompt, config, modelName, projectId, scene, row, workspace }) {
   const startedAt = Date.now()
   const controller = new AbortController()
   res.on('close', () => {
@@ -93,7 +93,7 @@ async function handleDshStream(res, { list, prompt, config, modelName, projectId
   }, 15000)
 
   try {
-    const result = await callDshExpand({ prompt, model: config.model, config, signal: controller.signal })
+    const result = await callDshExpand({ prompt, model: config.model, config, workspace, signal: controller.signal })
     send({ delta: result.text })
     const usage = buildDshUsage({
       messages: list,
@@ -187,6 +187,7 @@ router.post('/chat/expand', async (req, res) => {
       prompt: buildPrompt(messages),
       model: config.model,
       config,
+      workspace: str(body.workspace),
       signal: controller.signal
     })
     const usage = buildDshUsage({
@@ -240,7 +241,16 @@ router.post('/chat/stream', async (req, res) => {
       return res.status(error.status ?? 400).json({ error: error.message })
     }
     const modelName = dshCfg.model || str(body.model) || row?.name || 'dsh'
-    return await handleDshStream(res, { list, prompt, config: dshCfg, modelName, projectId, scene, row })
+    return await handleDshStream(res, {
+      list,
+      prompt,
+      config: dshCfg,
+      modelName,
+      projectId,
+      scene,
+      row,
+      workspace: str(body.workspace)
+    })
   }
 
   if (!modelId) return res.status(400).json({ error: '缺少 modelId' })

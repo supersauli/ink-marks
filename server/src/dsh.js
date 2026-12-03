@@ -7,6 +7,31 @@
 import { int } from './util.js'
 import { loadEnvFile } from './config.js'
 
+// 路由同时被 Cloudflare Workers 复用：拿不到 node:fs / node:os 时就跳过工作区兜底
+let nodeFs = null
+let nodeOs = null
+try {
+  const [fsModule, osModule] = await Promise.all([import('node:fs'), import('node:os')])
+  nodeFs = fsModule.default ?? fsModule
+  nodeOs = osModule.default ?? osModule
+} catch {
+  nodeFs = null
+  nodeOs = null
+}
+
+// DSH 要求 workspace 是「已存在的绝对路径」；没配默认工作区时这一轮会直接 400。
+// 这里给它一个专用空目录，避免把应用自己的目录暴露给 Agent。
+function defaultWorkspace() {
+  if (!nodeFs || !nodeOs) return ''
+  try {
+    const dir = `${nodeOs.tmpdir()}/dsh-api-expand-workspace`
+    nodeFs.mkdirSync(dir, { recursive: true })
+    return dir
+  } catch {
+    return ''
+  }
+}
+
 const DEFAULT_BASE_URL = 'http://127.0.0.1:3080'
 const DEFAULT_TIMEOUT_MS = 180000
 const ROLE_LABELS = { system: '系统设定', user: '用户', assistant: '助手' }
@@ -49,6 +74,7 @@ export function dshConfig(override = {}) {
   const rawBase = String(override.baseUrl ?? '').trim() || readEnv('DSH_API_URL', 'DSH_BASE_URL')
   const token = String(override.token ?? '').trim() || readEnv('DSH_API_TOKEN', 'DSH_TOKEN')
   const model = String(override.model ?? '').trim() || readEnv('DSH_MODEL')
+  const workspace = String(override.workspace ?? '').trim() || readEnv('DSH_WORKSPACE')
   const timeout = int(readEnv('DSH_TIMEOUT_MS'), DEFAULT_TIMEOUT_MS)
 
   return {
@@ -56,6 +82,7 @@ export function dshConfig(override = {}) {
     url: resolveExpandUrl(rawBase),
     token,
     model,
+    workspace,
     timeoutMs: timeout > 0 ? timeout : DEFAULT_TIMEOUT_MS
   }
 }
@@ -134,16 +161,25 @@ export function extractReplyText(payload) {
   return findReply(payload)
 }
 
+// 从插件返回体里挑出最有信息量的错误文案：data.error.message > error > msg
+function errorMessageOf(data) {
+  const nested = data?.data?.error
+  const nestedMessage =
+    typeof nested === 'string' ? nested : typeof nested?.message === 'string' ? nested.message : ''
+  if (nestedMessage.trim()) return nestedMessage.trim()
+  if (typeof data?.error === 'string' && data.error.trim()) return data.error.trim()
+  if (typeof data?.error?.message === 'string' && data.error.message.trim()) return data.error.message.trim()
+  const msg = typeof data?.msg === 'string' ? data.msg.trim() : ''
+  return msg && msg !== 'error' ? msg : ''
+}
+
 function parseErrorDetail(bodyText) {
   const raw = String(bodyText ?? '').trim()
   if (!raw) return '响应为空'
   try {
     const data = JSON.parse(raw)
-    if (typeof data?.error === 'string' && data.error.trim()) return data.error.trim().slice(0, 300)
-    if (typeof data?.error?.message === 'string' && data.error.message.trim()) return data.error.message.trim().slice(0, 300)
-    for (const key of ['message', 'detail', 'msg']) {
-      if (typeof data?.[key] === 'string' && data[key].trim()) return data[key].trim().slice(0, 300)
-    }
+    const message = errorMessageOf(data)
+    if (message) return message.slice(0, 300)
   } catch {
     /* 非 JSON 错误体，直接截取原文 */
   }
@@ -203,13 +239,16 @@ function upstreamError(status, bodyText) {
  * 调用 dsh-api-expand，一次拿到本轮完整回复。
  * @returns {Promise<{text: string, usage: object|null, durationMs: number, raw: any}>}
  */
-export async function callDshExpand({ prompt, model = '', config = dshConfig(), signal } = {}) {
+export async function callDshExpand({ prompt, model = '', workspace = '', config = dshConfig(), signal } = {}) {
   const text = String(prompt ?? '').trim()
   if (!text) throw new DshError('对话内容为空，无法请求 DSH', { status: 400, code: 'empty_prompt' })
   if (!config.token) throw new DshError('DSH 未配置访问令牌，请设置 DSH_API_TOKEN', { status: 500, code: 'dsh_missing_token' })
 
   const payload = { prompt: text }
   if (model) payload.model = model
+  // 插件在没有默认工作区时强制要求 workspace，这里按「显式传入 > 配置 > 专用临时目录」兜底
+  const dir = String(workspace || config.workspace || '').trim() || defaultWorkspace()
+  if (dir) payload.workspace = dir
 
   // 超时与调用方取消合并：任一触发都中断上游请求，但两者要区分开，便于给出不同提示
   const controller = new AbortController()
@@ -273,7 +312,7 @@ export async function callDshExpand({ prompt, model = '', config = dshConfig(), 
 
   // 插件统一用 { code, msg, data } 返回：code 0 成功，-1 参数/执行错误，-2 未配 token
   if (typeof data?.code === 'number' && data.code !== 0) {
-    const message = String(data?.msg || data?.data?.error || '未知错误').slice(0, 300)
+    const message = (errorMessageOf(data) || '未知错误').slice(0, 300)
     throw new DshError(`DSH 执行失败（code ${data.code}）：${message}`, {
       status: data.code === -2 ? 500 : 502,
       code: data.code === -2 ? 'dsh_missing_token' : 'dsh_run_failed',
@@ -284,7 +323,7 @@ export async function callDshExpand({ prompt, model = '', config = dshConfig(), 
   // 插件把正文放在 data.reply；若这一轮出错但带了部分输出，也优先返回已有内容
   const reply = extractReplyText(data?.data?.reply ? { reply: data.data.reply } : data)
   if (!reply) {
-    const failure = data?.data?.error || data?.msg || ''
+    const failure = errorMessageOf(data)
     throw new DshError(
       failure
         ? `DSH 这一轮没有产出回复：${String(failure).slice(0, 300)}`
