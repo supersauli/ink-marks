@@ -10,21 +10,47 @@ import { loadEnvFile } from './config.js'
 // 路由同时被 Cloudflare Workers 复用：拿不到 node:fs / node:os 时就跳过工作区兜底
 let nodeFs = null
 let nodeOs = null
+let nodePath = null
 try {
-  const [fsModule, osModule] = await Promise.all([import('node:fs'), import('node:os')])
+  const [fsModule, osModule, pathModule] = await Promise.all([
+    import('node:fs'),
+    import('node:os'),
+    import('node:path')
+  ])
   nodeFs = fsModule.default ?? fsModule
   nodeOs = osModule.default ?? osModule
+  nodePath = pathModule.default ?? pathModule
 } catch {
   nodeFs = null
   nodeOs = null
+  nodePath = null
 }
 
-// DSH 要求 workspace 是「已存在的绝对路径」；没配默认工作区时这一轮会直接 400。
-// 这里给它一个专用空目录，避免把应用自己的目录暴露给 Agent。
-function defaultWorkspace() {
-  if (!nodeFs || !nodeOs) return ''
+// DSH 要求 workspace 是「已存在的、平台原生绝对路径」。
+// - Git Bash 里 TMPDIR 常被设成 /tmp，字符串拼接会发出 '/tmp//dsh-api-expand-workspace'；
+//   Windows 版 DSH 会报 "Workspace path is not fully qualified"。
+// - 反过来，Cloudflare Workers 跑在 Linux，但 DSH 宿主可能是 Windows（ngrok 暴露）。
+//   这时 path.resolve('C:\\tmp\\...') 在 POSIX 上会得到 '/cwd/C:\\tmp\\...'，反而把合法路径改坏。
+// 所以 Windows 绝对路径原样保留（只统一斜杠），其余交给 path.resolve。
+const WINDOWS_ABS_PATH = /^[A-Za-z]:[\\/]|^\\\\/
+function normalizeWorkspace(raw) {
+  const value = String(raw ?? '').trim()
+  if (!value) return ''
+  if (WINDOWS_ABS_PATH.test(value)) return value.replace(/\//g, '\\')
+  if (!nodePath) return value
   try {
-    const dir = `${nodeOs.tmpdir()}/dsh-api-expand-workspace`
+    return nodePath.resolve(value)
+  } catch {
+    return value
+  }
+}
+
+// 只有本机就是 Windows DSH 宿主时才用本地临时目录兜底。
+// Worker/Linux 侧无法为 Windows DSH 生成合法路径，宁可不传，让 DSH 明确提示配 DSH_WORKSPACE。
+function defaultWorkspace() {
+  if (process.platform !== 'win32' || !nodeFs || !nodeOs || !nodePath) return ''
+  try {
+    const dir = nodePath.resolve(nodeOs.tmpdir(), 'dsh-api-expand-workspace')
     nodeFs.mkdirSync(dir, { recursive: true })
     return dir
   } catch {
@@ -254,8 +280,14 @@ export async function callDshExpand({ prompt, model = '', workspace = '', preset
   const mode = String(preset || config.preset || '').trim()
   if (mode) payload.preset = mode
   // 插件在没有默认工作区时强制要求 workspace，这里按「显式传入 > 配置 > 专用临时目录」兜底
-  const dir = String(workspace || config.workspace || '').trim() || defaultWorkspace()
+  const dir = normalizeWorkspace(workspace || config.workspace || '') || defaultWorkspace()
   if (dir) payload.workspace = dir
+
+  // 插件自身也有一层超时（默认 20 分钟，最大 1 小时）。不透传的话，即使本端调到 30 分钟，
+  // DSH 侧仍会先按默认值取消本轮。这里留 60 秒余量，让本端计时器先到、能给出明确提示。
+  if (config.timeoutMs > 0) {
+    payload.timeoutMs = Math.min(config.timeoutMs + 60000, 3600000)
+  }
 
   // 超时与调用方取消合并：任一触发都中断上游请求，但两者要区分开，便于给出不同提示
   const controller = new AbortController()
@@ -273,19 +305,34 @@ export async function callDshExpand({ prompt, model = '', workspace = '', preset
   const startedAt = Date.now()
   let response
   let bodyText = ''
+  let attempt = 0
   try {
-    response = await fetch(config.url, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${config.token}`,
-        'Content-Type': 'application/json',
-        Accept: 'application/json'
-      },
-      body: JSON.stringify(payload),
-      signal: controller.signal
-    })
-    // 注意：把响应体读取也放进 try，超时计时器才能覆盖整个往返过程
-    bodyText = await response.text()
+    for (;;) {
+      try {
+        response = await fetch(config.url, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${config.token}`,
+            'Content-Type': 'application/json',
+            Accept: 'application/json'
+          },
+          body: JSON.stringify(payload),
+          signal: controller.signal
+        })
+        // 注意：把响应体读取也放进 try，超时计时器才能覆盖整个往返过程
+        bodyText = await response.text()
+        break
+      } catch (error) {
+        if (timedOut || signal?.aborted) throw error
+        // DSH 重启或空闲连接被对端关闭时，复用的 keep-alive 连接会直接 fetch failed；
+        // 换一条新连接重试一次即可，第二次仍失败才按不可达处理。
+        if (attempt === 0) {
+          attempt += 1
+          continue
+        }
+        throw error
+      }
+    }
   } catch (error) {
     if (timedOut) {
       const seconds = config.timeoutMs % 1000 === 0 ? String(config.timeoutMs / 1000) : (config.timeoutMs / 1000).toFixed(1)

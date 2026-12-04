@@ -78,7 +78,11 @@ app.use((error, req, res, next) => {
 })
 
 const port = Number(process.env.PORT) || 8787
-app.listen(port, '0.0.0.0', () => {
+const server = app.listen(port, '0.0.0.0', () => {
   console.log(`[novel-studio] api listening on http://127.0.0.1:${port}`)
   if (fs.existsSync(webDist)) console.log(`[novel-studio] serving web build from ${webDist}`)
 })
+// 长任务（DSH agent 可能跑几十分钟）不能被 Node 默认的 5 分钟请求超时切断
+server.requestTimeout = 0
+server.headersTimeout = 0
+server.timeout = 0
