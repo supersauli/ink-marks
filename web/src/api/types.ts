@@ -79,9 +79,42 @@ export interface Revision {
   createdAt: string
 }
 
+export interface CharacterImage {
+  id: string
+  characterId: string
+  projectId: string
+  kind: 'avatar' | 'portrait' | 'gallery' | string
+  source: 'upload' | 'url' | 'ai' | string
+  name: string
+  url: string
+  prompt: string
+  sortOrder: number
+  createdAt: string
+}
+
+export interface CharacterOutfit {
+  id: string
+  characterId: string
+  projectId: string
+  name: string
+  description: string
+  period: string
+  chapterId: string | null
+  imageId: string | null
+  imageUrl: string
+  sortOrder: number
+  createdAt: string
+  updatedAt: string
+}
+
 export interface CharacterBasic {
   id: string
   projectId: string
+  avatarUrl: string
+  portraitUrl: string
+  avatarImageId: string | null
+  portraitImageId: string | null
+  currentOutfit?: CharacterOutfit | null
   name: string
   alias: string
   role: string
@@ -153,6 +186,8 @@ export interface CharacterRelation {
 }
 
 export interface Character extends CharacterBasic {
+  images: CharacterImage[]
+  outfits: CharacterOutfit[]
   stages: CharacterStage[]
   skills: CharacterSkill[]
   statusLogs: CharacterStatusLog[]
@@ -415,6 +450,7 @@ export interface OverviewCell {
   attributes: OverviewAttribute[]
   items: OverviewItem[]
   skills: OverviewSkill[]
+  outfit?: CharacterOutfit | null
 }
 
 export interface OverviewCharacter {
@@ -425,6 +461,9 @@ export interface OverviewCharacter {
   debut: string
   debutChapterId: string | null
   debutIndex: number | null
+  avatarUrl: string
+  portraitUrl: string
+  currentOutfit?: CharacterOutfit | null
   cells: OverviewCell[]
 }
 

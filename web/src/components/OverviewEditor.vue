@@ -414,9 +414,17 @@ function statusLabel(status: string) {
           <tbody>
             <tr v-for="character in visibleCharacters" :key="character.id">
               <th class="name-col">
-                <button class="name-btn" :title="'打开角色：' + (character.name || '未命名角色')" @click="openCharacter(character)">
-                  {{ character.name || '未命名角色' }}
-                </button>
+                <div class="name-head">
+                  <img
+                    v-if="character.avatarUrl"
+                    class="name-avatar"
+                    :src="character.avatarUrl"
+                    :alt="character.name || '角色头像'"
+                  />
+                  <button class="name-btn" :title="'打开角色：' + (character.name || '未命名角色')" @click="openCharacter(character)">
+                    {{ character.name || '未命名角色' }}
+                  </button>
+                </div>
                 <span v-if="character.role || character.gender" class="name-role">
                   {{ character.role }}<span v-if="character.role && character.gender"> · </span>{{ character.gender }}
                 </span>
@@ -801,6 +809,19 @@ function statusLabel(status: string) {
   color: var(--border-strong);
 }
 
+.name-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.name-avatar {
+  flex: 0 0 auto;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  object-fit: cover;
+  border: 1px solid var(--border);
+}
 .name-btn {
   display: block;
   max-width: 100%;

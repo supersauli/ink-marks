@@ -11,11 +11,13 @@ import type {
 } from '../api/types'
 import { formatTime, itemStatusLabels } from '../utils/format'
 import AttributeCard from './AttributeCard.vue'
+import CharacterImages from './CharacterImages.vue'
+import CharacterOutfits from './CharacterOutfits.vue'
 
 const novel = useNovelStore()
 const chat = useChatStore()
 
-type SectionKey = 'all' | 'profile' | 'attributes' | 'items' | 'skills' | 'status' | 'relations' | 'growth'
+type SectionKey = 'all' | 'profile' | 'attributes' | 'items' | 'skills' | 'outfits' | 'status' | 'relations' | 'growth'
 
 const SECTION_STORAGE_KEY = 'moji:character-section'
 
@@ -59,6 +61,7 @@ const sections: Array<{ key: SectionKey; label: string; icon: string }> = [
   { key: 'attributes', label: '属性卡', icon: '◈' },
   { key: 'items', label: '持有物品', icon: '▣' },
   { key: 'skills', label: '技能', icon: '✧' },
+  { key: 'outfits', label: '服装', icon: '❖' },
   { key: 'status', label: '状态', icon: '◉' },
   { key: 'relations', label: '关系网', icon: '⇄' },
   { key: 'growth', label: '性格成长', icon: '↗' },
@@ -283,6 +286,8 @@ function removeSkill(skill: CharacterSkill) {
         <span class="crumb-muted">角色设定</span>
       </div>
 
+      <CharacterImages :character="character" />
+
       <div class="title-row">
         <input
           class="title-input"
@@ -332,6 +337,7 @@ function removeSkill(skill: CharacterSkill) {
           <span>{{ entry.label }}</span>
           <span v-if="entry.key === 'items'" class="tab-count">{{ heldItems.length }}</span>
           <span v-if="entry.key === 'skills'" class="tab-count">{{ character.skills.length }}</span>
+          <span v-if="entry.key === 'outfits'" class="tab-count">{{ character.outfits?.length ?? 0 }}</span>
           <span v-if="entry.key === 'relations'" class="tab-count">{{ otherCharacters.length }}</span>
           <span v-if="entry.key === 'growth'" class="tab-count">{{ character.stages.length }}</span>
         </button>
@@ -558,6 +564,10 @@ function removeSkill(skill: CharacterSkill) {
               />
             </article>
           </div>
+        </section>
+
+        <section v-if="show('outfits')" class="outfit-wrap">
+          <CharacterOutfits :character="character" />
         </section>
 
         <section v-if="show('relations')" class="relation-section">

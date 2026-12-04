@@ -112,8 +112,36 @@ CREATE TABLE characters (
     sort_order INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
-  , gender TEXT NOT NULL DEFAULT '', debut TEXT NOT NULL DEFAULT '', debut_chapter_id TEXT REFERENCES chapters(id) ON DELETE SET NULL);
+  , gender TEXT NOT NULL DEFAULT '', debut TEXT NOT NULL DEFAULT '', debut_chapter_id TEXT REFERENCES chapters(id) ON DELETE SET NULL
+  , avatar_image_id TEXT, portrait_image_id TEXT);
 CREATE INDEX idx_character_project ON characters(project_id, sort_order);
+CREATE TABLE character_images (
+    id TEXT PRIMARY KEY,
+    character_id TEXT NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL DEFAULT 'gallery',
+    source TEXT NOT NULL DEFAULT 'upload',
+    name TEXT NOT NULL DEFAULT '',
+    url TEXT NOT NULL,
+    prompt TEXT NOT NULL DEFAULT '',
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+  );
+CREATE INDEX idx_character_image_character ON character_images(character_id, sort_order);
+CREATE TABLE character_outfits (
+    id TEXT PRIMARY KEY,
+    character_id TEXT NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    name TEXT NOT NULL DEFAULT '',
+    description TEXT NOT NULL DEFAULT '',
+    period TEXT NOT NULL DEFAULT '',
+    chapter_id TEXT REFERENCES chapters(id) ON DELETE SET NULL,
+    image_id TEXT,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+CREATE INDEX idx_character_outfit_character ON character_outfits(character_id, sort_order);
 CREATE TABLE character_stages (
     id TEXT PRIMARY KEY,
     character_id TEXT NOT NULL REFERENCES characters(id) ON DELETE CASCADE,

@@ -17,6 +17,58 @@ const showInstructions = computed(() => novel.showInstructions)
 // 正文往下滚时，工具栏吸顶并收起左侧说明，四个按钮始终可见
 const stuck = ref(false)
 
+// 本章登场角色：从总览的登场矩阵取，不额外查库
+type CastMode = 'off' | 'top' | 'drawer' | 'card'
+const CAST_MODE_KEY = 'moji:chapter-cast-mode'
+const CAST_EXPANDED_KEY = 'moji:chapter-cast-expanded'
+function readCastMode(): CastMode {
+  const value = localStorage.getItem(CAST_MODE_KEY)
+  return value === 'off' || value === 'top' || value === 'drawer' || value === 'card' ? value : 'top'
+}
+const castMode = ref<CastMode>(readCastMode())
+const castExpanded = ref(localStorage.getItem(CAST_EXPANDED_KEY) !== '0')
+const castLightbox = ref<{ name: string; url: string; outfitName: string; outfitDescription: string } | null>(null)
+const CAST_MODES: Array<{ key: CastMode; label: string }> = [
+  { key: 'top', label: '顶部头像条' },
+  { key: 'drawer', label: '右侧抽屉' },
+  { key: 'card', label: '正文角色卡' },
+  { key: 'off', label: '不显示' }
+]
+const castCharacters = computed(() => {
+  const chapterId = chapter.value?.id
+  if (!chapterId) return []
+  return (novel.overview?.characters ?? []).flatMap((character) => {
+    const cell = character.cells.find((item) => item.chapterId === chapterId && item.debuted)
+    if (!cell) return []
+    return [{ ...character, outfit: cell.outfit ?? character.currentOutfit ?? null }]
+  })
+})
+
+function setCastMode(mode: CastMode) {
+  castMode.value = mode
+  localStorage.setItem(CAST_MODE_KEY, mode)
+}
+
+function toggleCastExpanded() {
+  castExpanded.value = !castExpanded.value
+  localStorage.setItem(CAST_EXPANDED_KEY, castExpanded.value ? '1' : '0')
+}
+
+function openCastImage(entry: {
+  name: string
+  avatarUrl: string
+  portraitUrl: string
+  outfit: { name: string; description: string; imageUrl: string } | null
+}) {
+  const url = entry.outfit?.imageUrl || entry.portraitUrl || entry.avatarUrl
+  castLightbox.value = {
+    name: entry.name,
+    url,
+    outfitName: entry.outfit?.name ?? '',
+    outfitDescription: entry.outfit?.description ?? ''
+  }
+}
+
 interface BubbleState {
   x: number
   y: number
@@ -237,7 +289,15 @@ onMounted(() => {
   document.addEventListener('mousedown', onDocumentMouseDown)
   window.addEventListener('keydown', onKeydown)
   focusSearchBlock()
+  void novel.ensureOverview()
 })
+
+watch(
+  () => novel.activeChapterId,
+  () => {
+    void novel.ensureOverview()
+  }
+)
 
 onBeforeUnmount(() => {
   document.removeEventListener('mousedown', onDocumentMouseDown)
@@ -257,6 +317,39 @@ onBeforeUnmount(() => {
     </div>
 
     <div class="article">
+      <div class="cast-switch">
+        <span class="cast-switch-label">登场角色</span>
+        <select
+          class="cast-select"
+          :value="castMode"
+          title="切换本章登场角色的显示方式"
+          @change="setCastMode(($event.target as HTMLSelectElement).value as CastMode)"
+        >
+          <option v-for="mode in CAST_MODES" :key="mode.key" :value="mode.key">{{ mode.label }}</option>
+        </select>
+        <span v-if="castCharacters.length" class="cast-count">{{ castCharacters.length }} 人</span>
+      </div>
+
+      <div v-if="castMode === 'top' && castCharacters.length" class="cast-strip">
+        <button class="cast-strip-head" @click="toggleCastExpanded">
+          <span>本章登场 · {{ castCharacters.length }} 人</span>
+          <span class="cast-toggle">{{ castExpanded ? '收起' : '展开' }}</span>
+        </button>
+        <div v-if="castExpanded" class="cast-strip-list">
+          <button v-for="entry in castCharacters" :key="entry.id" class="cast-chip" @click="openCastImage(entry)">
+            <img v-if="entry.avatarUrl || entry.portraitUrl" :src="entry.avatarUrl || entry.portraitUrl" :alt="entry.name" />
+            <span v-else class="cast-initial">{{ entry.name.slice(0, 1) }}</span>
+            <span class="cast-chip-text">
+              <span class="cast-name">{{ entry.name || '未命名' }}</span>
+              <span v-if="entry.outfit" class="cast-outfit">{{ entry.outfit.name || entry.outfit.description.slice(0, 12) }}</span>
+            </span>
+          </button>
+        </div>
+        <div v-if="castExpanded && !castCharacters.some((entry) => entry.avatarUrl || entry.portraitUrl)" class="cast-empty">
+          这些角色还没有头像或立绘，到角色页添加后这里就会显示。
+        </div>
+      </div>
+
       <div class="body-toolbar" :class="{ 'is-stuck': stuck }">
         <span class="hint">选中文字可让 AI 改写 · Shift + 点击段号可多选</span>
         <div class="toolbar-actions">
@@ -273,6 +366,25 @@ onBeforeUnmount(() => {
           <button class="btn btn-sm" @click="openRevisions">修改记录</button>
         </div>
       </div>
+
+      <section v-if="castMode === 'card' && castCharacters.length" class="cast-card">
+        <div class="cast-card-head">本章登场角色</div>
+        <div class="cast-card-grid">
+          <button
+            v-for="entry in castCharacters"
+            :key="entry.id"
+            class="cast-card-item"
+            @click="openCastImage(entry)"
+          >
+            <span v-if="entry.portraitUrl || entry.avatarUrl" class="cast-card-image">
+              <img :src="entry.portraitUrl || entry.avatarUrl" :alt="entry.name" />
+            </span>
+            <span v-else class="cast-card-image is-placeholder">{{ entry.name.slice(0, 1) }}</span>
+            <span class="cast-card-name">{{ entry.name || '未命名' }}</span>
+            <span v-if="entry.outfit" class="cast-card-outfit">{{ entry.outfit.name || entry.outfit.description.slice(0, 16) }}</span>
+          </button>
+        </div>
+      </section>
 
       <div v-if="!blocks.length" class="empty-body">
         <div class="empty-mark">✎</div>
@@ -336,6 +448,18 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
+    <aside v-if="castMode === 'drawer' && castCharacters.length" class="cast-drawer">
+      <div class="drawer-title">登场角色</div>
+      <button v-for="entry in castCharacters" :key="entry.id" class="drawer-item" @click="openCastImage(entry)">
+        <img v-if="entry.avatarUrl || entry.portraitUrl" :src="entry.avatarUrl || entry.portraitUrl" :alt="entry.name" />
+        <span v-else class="drawer-initial">{{ entry.name.slice(0, 1) }}</span>
+        <span class="drawer-text">
+          <span class="drawer-name">{{ entry.name || '未命名' }}</span>
+          <span v-if="entry.outfit" class="cast-outfit">{{ entry.outfit.name || entry.outfit.description.slice(0, 12) }}</span>
+        </span>
+      </button>
+    </aside>
+
     <Teleport to="body">
       <div
         v-if="bubble"
@@ -348,11 +472,24 @@ onBeforeUnmount(() => {
         <button class="bubble-btn" @click="copySelection">复制</button>
       </div>
     </Teleport>
+
+    <Teleport to="body">
+      <div v-if="castLightbox" class="cast-lightbox" @click="castLightbox = null">
+        <button class="cast-lightbox-close" title="关闭" @click="castLightbox = null">✕</button>
+        <img v-if="castLightbox.url" :src="castLightbox.url" :alt="castLightbox.name" @click.stop />
+        <div class="cast-lightbox-name" @click.stop>{{ castLightbox.name }}</div>
+        <div v-if="castLightbox.outfitName || castLightbox.outfitDescription" class="cast-lightbox-outfit" @click.stop>
+          <strong v-if="castLightbox.outfitName">{{ castLightbox.outfitName }}</strong>
+          <span v-if="castLightbox.outfitDescription">{{ castLightbox.outfitDescription }}</span>
+        </div>
+      </div>
+    </Teleport>
   </div>
 </template>
 
 <style scoped>
 .body-pane {
+  position: relative;
   flex: 1;
   min-height: 0;
   overflow-y: auto;
@@ -661,8 +798,277 @@ onBeforeUnmount(() => {
   background: var(--accent);
 }
 
+.cast-switch {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.cast-switch-label {
+  font-size: 12px;
+  color: var(--muted);
+}
+.cast-select {
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface-2);
+  color: var(--ink);
+  font-size: 12px;
+}
+.cast-count {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.cast-strip {
+  margin-bottom: 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-2);
+  overflow: hidden;
+}
+.cast-strip-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 8px 12px;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+.cast-toggle {
+  color: var(--accent);
+}
+.cast-strip-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 0 12px 12px;
+}
+.cast-chip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px 3px 3px;
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 12px;
+  cursor: pointer;
+}
+.cast-chip img,
+.cast-initial {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  object-fit: cover;
+  background: var(--surface-3);
+  color: var(--accent);
+  line-height: 26px;
+  text-align: center;
+}
+.cast-chip-text,
+.drawer-text {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  min-width: 0;
+}
+.cast-outfit {
+  max-width: 120px;
+  overflow: hidden;
+  font-size: 10.5px;
+  color: var(--muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cast-empty {
+  padding: 0 12px 12px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.cast-card {
+  margin-bottom: 20px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface-2);
+}
+.cast-card-head {
+  margin-bottom: 12px;
+  font-size: 13px;
+  font-weight: 500;
+}
+.cast-card-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+  gap: 10px;
+}
+.cast-card-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--ink);
+  cursor: pointer;
+}
+.cast-card-image {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  width: 100%;
+  height: 116px;
+  overflow: hidden;
+  border-radius: 6px;
+  background: var(--surface-3);
+}
+.cast-card-image img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top center;
+}
+.cast-card-image.is-placeholder {
+  align-items: center;
+  color: var(--accent);
+  font-family: var(--font-serif);
+  font-size: 28px;
+}
+.cast-card-name {
+  font-size: 12px;
+}
+.cast-card-outfit {
+  max-width: 100%;
+  overflow: hidden;
+  font-size: 10.5px;
+  line-height: 1.4;
+  color: var(--muted);
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cast-drawer {
+  position: absolute;
+  top: 16px;
+  right: 14px;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 74px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-2);
+  opacity: 0.88;
+}
+.cast-drawer:hover {
+  opacity: 1;
+}
+.drawer-title {
+  font-size: 11px;
+  color: var(--muted);
+  text-align: center;
+}
+.drawer-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--ink);
+  cursor: pointer;
+}
+.drawer-item img,
+.drawer-initial {
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  object-fit: cover;
+  background: var(--surface-3);
+  color: var(--accent);
+  line-height: 46px;
+  text-align: center;
+}
+.drawer-name {
+  max-width: 100%;
+  overflow: hidden;
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cast-lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 1300;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 48px;
+  background: rgba(12, 12, 12, 0.88);
+  cursor: zoom-out;
+}
+.cast-lightbox img {
+  max-width: min(92vw, 900px);
+  max-height: 82vh;
+  object-fit: contain;
+  border-radius: 8px;
+  cursor: default;
+}
+.cast-lightbox-close {
+  position: absolute;
+  top: 20px;
+  right: 24px;
+  padding: 6px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.4);
+  border-radius: 6px;
+  background: transparent;
+  color: #fff;
+  cursor: pointer;
+}
+.cast-lightbox-name {
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.72);
+}
+.cast-lightbox-outfit {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  align-items: center;
+  max-width: 620px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: rgba(255, 255, 255, 0.85);
+  text-align: center;
+  cursor: default;
+}
+.cast-lightbox-outfit span {
+  color: rgba(255, 255, 255, 0.7);
+}
+
 @media (max-width: 900px) {
   .body-toolbar .hint {
+    display: none;
+  }
+  .cast-drawer {
     display: none;
   }
 }

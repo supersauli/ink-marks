@@ -275,7 +275,10 @@ function currentStageOf(character: { stages: Array<{ name: string; isCurrent: bo
             :class="{ active: novel.activeCharacterId === item.id }"
             @click="novel.selectCharacter(item.id)"
           >
-            <span class="character-mark">◈</span>
+            <span class="character-mark">
+              <img v-if="item.avatarUrl" :src="item.avatarUrl" :alt="item.name || '角色头像'" />
+              <span v-else>◈</span>
+            </span>
             <div class="chapter-main">
               <div class="row-title">
                 {{ item.name || '未命名角色' }}
@@ -836,6 +839,20 @@ function currentStageOf(character: { stages: Array<{ name: string; isCurrent: bo
   flex: 0 0 auto;
   font-size: 11px;
   color: var(--accent-2);
+}
+.character-mark {
+  width: 22px;
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.character-mark img {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  object-fit: cover;
+  border: 1px solid var(--border);
 }
 .character-row,
 .item-row,

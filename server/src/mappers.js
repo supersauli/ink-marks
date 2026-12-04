@@ -59,6 +59,38 @@ export const mapCharacter = (row) => ({
   goal: row.goal,
   notes: row.notes,
   sortOrder: row.sort_order,
+  avatarUrl: row.avatar_url ?? '',
+  portraitUrl: row.portrait_url ?? '',
+  avatarImageId: row.avatar_image_id ?? null,
+  portraitImageId: row.portrait_image_id ?? null,
+  createdAt: row.created_at,
+  updatedAt: row.updated_at
+})
+
+export const mapCharacterImage = (row) => ({
+  id: row.id,
+  characterId: row.character_id,
+  projectId: row.project_id,
+  kind: row.kind ?? 'gallery',
+  source: row.source ?? 'upload',
+  name: row.name ?? '',
+  url: row.url ?? '',
+  prompt: row.prompt ?? '',
+  sortOrder: row.sort_order ?? 0,
+  createdAt: row.created_at
+})
+
+export const mapCharacterOutfit = (row) => ({
+  id: row.id,
+  characterId: row.character_id,
+  projectId: row.project_id,
+  name: row.name ?? '',
+  description: row.description ?? '',
+  period: row.period ?? '',
+  chapterId: row.chapter_id ?? null,
+  imageId: row.image_id ?? null,
+  imageUrl: row.image_url ?? '',
+  sortOrder: row.sort_order ?? 0,
   createdAt: row.created_at,
   updatedAt: row.updated_at
 })

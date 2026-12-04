@@ -146,8 +146,37 @@ db.exec(`
     sort_order INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
-  );
+  , avatar_image_id TEXT, portrait_image_id TEXT);
   CREATE INDEX IF NOT EXISTS idx_character_project ON characters(project_id, sort_order);
+
+  CREATE TABLE IF NOT EXISTS character_images (
+    id TEXT PRIMARY KEY,
+    character_id TEXT NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL DEFAULT 'gallery',
+    source TEXT NOT NULL DEFAULT 'upload',
+    name TEXT NOT NULL DEFAULT '',
+    url TEXT NOT NULL,
+    prompt TEXT NOT NULL DEFAULT '',
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_character_image_character ON character_images(character_id, sort_order);
+
+  CREATE TABLE IF NOT EXISTS character_outfits (
+    id TEXT PRIMARY KEY,
+    character_id TEXT NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    name TEXT NOT NULL DEFAULT '',
+    description TEXT NOT NULL DEFAULT '',
+    period TEXT NOT NULL DEFAULT '',
+    chapter_id TEXT REFERENCES chapters(id) ON DELETE SET NULL,
+    image_id TEXT,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_character_outfit_character ON character_outfits(character_id, sort_order);
 
   CREATE TABLE IF NOT EXISTS character_stages (
     id TEXT PRIMARY KEY,
@@ -404,6 +433,9 @@ async function ensureColumn(table, column, definition) {
 await ensureColumn('characters', 'gender', "TEXT NOT NULL DEFAULT ''")
 await ensureColumn('characters', 'debut', "TEXT NOT NULL DEFAULT ''")
 await ensureColumn('characters', 'debut_chapter_id', 'TEXT REFERENCES chapters(id) ON DELETE SET NULL')
+// 角色头像 / 立绘：指向 character_images，图片本体单独存，避免角色行被大图撑爆
+await ensureColumn('characters', 'avatar_image_id', 'TEXT')
+await ensureColumn('characters', 'portrait_image_id', 'TEXT')
 await ensureColumn('character_stages', 'chapter_id', 'TEXT REFERENCES chapters(id) ON DELETE SET NULL')
 await ensureColumn('attribute_logs', 'chapter_id', 'TEXT REFERENCES chapters(id) ON DELETE SET NULL')
 await ensureColumn('item_events', 'chapter_id', 'TEXT REFERENCES chapters(id) ON DELETE SET NULL')

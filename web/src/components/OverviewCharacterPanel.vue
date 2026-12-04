@@ -36,6 +36,9 @@ const statusLabel = computed(() => {
 
 const debuted = computed(() => props.cell?.debuted !== false)
 
+/** 优先显示当前章节生效的服装，没有按章记录时退回全书最新一套 */
+const currentOutfit = computed(() => props.cell?.outfit ?? props.character?.currentOutfit ?? null)
+
 const debutChapter = computed(() => {
   const index = props.character?.debutIndex
   if (index === null || index === undefined) return null
@@ -103,6 +106,10 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
   <Transition name="card-panel">
     <aside v-if="open && character && chapter" class="char-panel">
       <header class="panel-head">
+        <div v-if="character.avatarUrl || character.portraitUrl" class="head-media">
+          <img v-if="character.avatarUrl" class="panel-avatar" :src="character.avatarUrl" :alt="character.name || '角色头像'" />
+          <img v-if="character.portraitUrl" class="panel-portrait" :src="character.portraitUrl" :alt="character.name || '角色立绘'" />
+        </div>
         <div class="head-text">
           <div class="panel-kicker">{{ chapter.title || '未命名章节' }}</div>
           <h2 class="panel-name">{{ character.name || '未命名角色' }}</h2>
@@ -126,6 +133,15 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
             <template v-else>
               还没有设置首次登场章节，暂时不进入任何章节。到角色页填写「登场章节」或「登场」文字后，这里就会按章显示在场状态。
             </template>
+          </div>
+        </div>
+
+        <div v-if="debuted && currentOutfit" class="panel-outfit">
+          <img v-if="currentOutfit.imageUrl" :src="currentOutfit.imageUrl" :alt="currentOutfit.name || '服装'" />
+          <div class="panel-outfit-text">
+            <div class="panel-outfit-title">本章穿着 · {{ currentOutfit.name || '未命名服装' }}</div>
+            <p v-if="currentOutfit.description">{{ currentOutfit.description }}</p>
+            <p v-else class="panel-outfit-empty">这套服装还没有填写描述</p>
           </div>
         </div>
 
@@ -249,6 +265,62 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
   padding: 16px 18px 12px;
   border-bottom: 1px solid var(--border);
   background: var(--surface-2);
+}
+.head-media {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.panel-avatar {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  object-fit: cover;
+  border: 1px solid var(--border);
+}
+.panel-portrait {
+  width: 52px;
+  height: 68px;
+  border-radius: 6px;
+  object-fit: cover;
+  border: 1px solid var(--border);
+}
+.panel-outfit {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  margin: 12px 16px 0;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-2);
+}
+.panel-outfit img {
+  flex: 0 0 44px;
+  width: 44px;
+  height: 58px;
+  object-fit: cover;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+}
+.panel-outfit-text {
+  flex: 1;
+  min-width: 0;
+}
+.panel-outfit-title {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text);
+}
+.panel-outfit p {
+  margin: 5px 0 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--muted);
+}
+.panel-outfit-empty {
+  opacity: 0.7;
 }
 .head-text {
   flex: 1;

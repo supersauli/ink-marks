@@ -1,4 +1,4 @@
-import type { ChapterMeta, Character, CharacterStage, OverviewData } from '../api/types'
+import type { ChapterMeta, Character, CharacterOutfit, CharacterStage, OverviewData } from '../api/types'
 
 const CN_DIGITS: Record<string, number> = {
   零: 0,
@@ -66,6 +66,10 @@ export interface CharacterContextEntry {
   stageNote: string
   /** 角色卡上单独标记的「当前阶段」，用于对比 */
   currentStageName: string
+  /** 本章生效的服装名称，用于界面核对 */
+  outfitName: string
+  /** 为什么取这套服装 */
+  outfitNote: string
   /** 这个人实际会发给模型的字段（含该章属性与随身物品） */
   fields: ContextField[]
   /** 上面字段拼成的文本，就是提示词里的那一段 */
@@ -108,10 +112,51 @@ function chapterPositions(chapters: ChapterMeta[]) {
   return new Map(chapters.map((chapter, index) => [chapter.id, index]))
 }
 
-function stagePosition(stage: CharacterStage, positions: Map<string, number>) {
-  if (stage.chapterId && positions.has(stage.chapterId)) return positions.get(stage.chapterId) as number
-  const ordinal = parseChapterOrdinal(stage.period)
+function anchoredPosition(entry: { chapterId: string | null; period: string }, positions: Map<string, number>) {
+  if (entry.chapterId && positions.has(entry.chapterId)) return positions.get(entry.chapterId) as number
+  const ordinal = parseChapterOrdinal(entry.period)
   return ordinal ? Math.max(0, ordinal - 1) : 0
+}
+
+function stagePosition(stage: CharacterStage, positions: Map<string, number>) {
+  return anchoredPosition(stage, positions)
+}
+
+export interface OutfitResolution {
+  outfit: CharacterOutfit | null
+  note: string
+}
+
+/** 取某角色「在第 chapterIndex 章时」穿着的那套服装；没打开章节时用全书最新一套。 */
+export function resolveOutfitAt(
+  chapters: ChapterMeta[],
+  character: Character,
+  chapterIndex: number
+): OutfitResolution {
+  const outfits = character.outfits ?? []
+  if (!outfits.length) return { outfit: null, note: '还没有服装记录' }
+  const positions = chapterPositions(chapters)
+  const ordered = outfits
+    .map((outfit, order) => ({ outfit, order, index: anchoredPosition(outfit, positions) }))
+    .sort((a, b) => a.index - b.index || a.order - b.order)
+
+  if (chapterIndex < 0) {
+    return { outfit: ordered[ordered.length - 1].outfit, note: '没有打开章节，使用全书最新一套' }
+  }
+  const available = ordered.filter((entry) => entry.index <= chapterIndex)
+  const picked = available[available.length - 1]
+  if (!picked) {
+    const next = ordered[0]
+    return {
+      outfit: null,
+      note: next ? `最早服装「${next.outfit.name}」从第 ${next.index + 1} 章起才生效` : '没有可用服装'
+    }
+  }
+  const anchored = Boolean(picked.outfit.chapterId) || parseChapterOrdinal(picked.outfit.period) !== null
+  return {
+    outfit: picked.outfit,
+    note: anchored ? `从第 ${picked.index + 1} 章起生效` : '全书通用'
+  }
 }
 
 /** 登场章节和文字都没填时返回 null：这个角色还没进入任何章节，不带进按章解析的上下文 */
@@ -211,6 +256,7 @@ function collectGaps(
 function buildFields(
   character: Character,
   stage: CharacterStage | null,
+  outfit: CharacterOutfit | null,
   options: {
     backgroundLimit: number
     appearanceLimit: number
@@ -230,6 +276,10 @@ function buildFields(
 
   push('年龄', character.age)
   push('外貌', clip(character.appearance, options.appearanceLimit))
+  if (outfit) {
+    const outfitText = [outfit.name, outfit.description].filter(Boolean).join('：')
+    push('该章服装', clip(outfitText, 320))
+  }
   push('背景', clip(character.background, options.backgroundLimit))
   push('关键关系', character.relations)
   push('目标', character.goal)
@@ -301,6 +351,7 @@ export function buildCharacterContext(
     const currentStage = character.stages.find((stage) => stage.isCurrent) ?? character.stages[0] ?? null
     const debutIndex = resolveDebutIndex(chapters, character)
     const resolution = resolveStageAt(chapters, character, chapterIndex)
+    const outfitResolution = resolveOutfitAt(chapters, character, chapterIndex)
 
     const entry: CharacterContextEntry = {
       id: character.id,
@@ -310,6 +361,8 @@ export function buildCharacterContext(
       stageName: resolution.stage?.name ?? '（无可用阶段）',
       stageNote: resolution.note,
       currentStageName: currentStage?.name ?? '',
+      outfitName: outfitResolution.outfit?.name ?? '',
+      outfitNote: outfitResolution.note,
       fields: [],
       text: '',
       gaps: []
@@ -326,7 +379,7 @@ export function buildCharacterContext(
       entry.stageNote = `${resolution.note}；角色卡当前标的是「${currentStage.name}」`
     }
 
-    const fields = buildFields(character, resolution.stage, {
+    const fields = buildFields(character, resolution.stage, outfitResolution.outfit, {
       appearanceLimit,
       backgroundLimit,
       notesLimit,
@@ -351,7 +404,7 @@ export function buildCharacterContext(
 
   let text = blocks.join('\n\n')
   if (chapterLabel) {
-    const header = `（以下角色设定按${chapterLabel}解析：性格只取该章生效的阶段，已带上该章的属性、技能与随身物品；本章尚未登场的角色已略去）`
+    const header = `（以下角色设定按${chapterLabel}解析：性格只取该章生效的阶段，服装按该章切换，已带上该章的属性、技能与随身物品；本章尚未登场的角色已略去）`
     text = text ? `${header}\n\n${text}` : ''
   }
   if (text.length > maxLength) {

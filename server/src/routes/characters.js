@@ -7,6 +7,7 @@ import {
   characterDetail,
   ensureCurrentStage,
   listCharacterDetails,
+  listCharacterImages,
   setCurrentStage
 } from '../characters.js'
 
@@ -42,6 +43,28 @@ async function getCharacter(characterId) {
 
 async function getStage(stageId) {
   return await db.prepare('SELECT * FROM character_stages WHERE id = ?').get(stageId)
+}
+
+async function getCharacterImage(imageId) {
+  return await db.prepare('SELECT * FROM character_images WHERE id = ?').get(imageId)
+}
+
+const IMAGE_KINDS = new Set(['avatar', 'portrait', 'gallery'])
+const IMAGE_SOURCES = new Set(['upload', 'url', 'ai'])
+
+function imageKind(value) {
+  const kind = str(value)
+  return IMAGE_KINDS.has(kind) ? kind : 'gallery'
+}
+
+function imageSource(value) {
+  const source = str(value)
+  return IMAGE_SOURCES.has(source) ? source : 'upload'
+}
+
+async function nextImageOrder(characterId) {
+  const row = await db.prepare('SELECT MAX(sort_order) AS m FROM character_images WHERE character_id = ?').get(characterId)
+  return (row?.m ?? -10) + 10
 }
 
 async function validChapterId(chapterId, projectId) {
@@ -160,6 +183,8 @@ router.delete('/characters/:id', async (req, res) => {
   if (!character) return res.status(404).json({ error: '角色不存在' })
   await db.prepare('DELETE FROM attribute_values WHERE entity_type = ? AND entity_id = ?').run('character', character.id)
   await db.prepare('DELETE FROM attribute_logs WHERE entity_type = ? AND entity_id = ?').run('character', character.id)
+  await db.prepare('DELETE FROM character_outfits WHERE character_id = ?').run(character.id)
+  await db.prepare('DELETE FROM character_images WHERE character_id = ?').run(character.id)
   await db.prepare('DELETE FROM characters WHERE id = ?').run(character.id)
   await touchProject(character.project_id)
   res.json({ ok: true })
@@ -415,6 +440,212 @@ router.post('/characters/:id/current-stage', async (req, res) => {
   await setCurrentStage(character.id, stage.id)
   await touchCharacter(character.id)
   res.json(await characterDetail(character.id))
+})
+
+// ---------- 角色服装：一条记录 = 某个章节起生效的一套穿着 ----------
+async function getOutfit(outfitId) {
+  return await db.prepare('SELECT * FROM character_outfits WHERE id = ?').get(outfitId)
+}
+
+async function nextOutfitOrder(characterId) {
+  const row = await db.prepare('SELECT MAX(sort_order) AS m FROM character_outfits WHERE character_id = ?').get(characterId)
+  return (row?.m ?? -10) + 10
+}
+
+async function validOutfitImage(imageId, characterId) {
+  if (!imageId) return null
+  const image = await getCharacterImage(imageId)
+  return image && image.character_id === characterId ? image.id : null
+}
+
+router.post('/characters/:id/outfits', async (req, res) => {
+  const character = await getCharacter(req.params.id)
+  if (!character) return res.status(404).json({ error: '角色不存在' })
+  const body = req.body ?? {}
+  await maybeAutoSnapshot('character', character.id, character.project_id)
+  const t = now()
+  await db.prepare(
+    'INSERT INTO character_outfits (id, character_id, project_id, name, description, period, chapter_id, image_id, sort_order, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+  ).run(
+    newId(),
+    character.id,
+    character.project_id,
+    trimTitle(body.name, '新服装'),
+    str(body.description),
+    str(body.period),
+    await validChapterId(str(body.chapterId), character.project_id),
+    await validOutfitImage(str(body.imageId), character.id),
+    await nextOutfitOrder(character.id),
+    t,
+    t
+  )
+  await touchCharacter(character.id)
+  res.status(201).json(await characterDetail(character.id))
+})
+
+router.patch('/character-outfits/:id', async (req, res) => {
+  const outfit = await getOutfit(req.params.id)
+  if (!outfit) return res.status(404).json({ error: '服装记录不存在' })
+  const character = await getCharacter(outfit.character_id)
+  if (!character) return res.status(404).json({ error: '角色不存在' })
+  const body = req.body ?? {}
+  const updates = []
+  const values = []
+  for (const [key, column] of Object.entries({ name: 'name', description: 'description', period: 'period' })) {
+    if (body[key] === undefined) continue
+    updates.push(`${column} = ?`)
+    values.push(key === 'name' ? trimTitle(body[key], outfit.name || '未命名服装') : str(body[key]))
+  }
+  if (body.chapterId !== undefined) {
+    updates.push('chapter_id = ?')
+    values.push(await validChapterId(str(body.chapterId), character.project_id))
+  }
+  if (body.imageId !== undefined) {
+    updates.push('image_id = ?')
+    values.push(await validOutfitImage(str(body.imageId), character.id))
+  }
+  if (body.sortOrder !== undefined) {
+    updates.push('sort_order = ?')
+    values.push(int(body.sortOrder, outfit.sort_order))
+  }
+  if (updates.length) {
+    await maybeAutoSnapshot('character', character.id, character.project_id)
+    updates.push('updated_at = ?')
+    values.push(now(), outfit.id)
+    await db.prepare(`UPDATE character_outfits SET ${updates.join(', ')} WHERE id = ?`).run(...values)
+    await touchCharacter(character.id)
+  }
+  res.json(await characterDetail(character.id))
+})
+
+router.delete('/character-outfits/:id', async (req, res) => {
+  const outfit = await getOutfit(req.params.id)
+  if (!outfit) return res.status(404).json({ error: '服装记录不存在' })
+  const character = await getCharacter(outfit.character_id)
+  if (!character) return res.status(404).json({ error: '角色不存在' })
+  await maybeAutoSnapshot('character', character.id, character.project_id)
+  await db.prepare('DELETE FROM character_outfits WHERE id = ?').run(outfit.id)
+  await touchCharacter(character.id)
+  res.json(await characterDetail(character.id))
+})
+
+// ---------- 角色头像 / 立绘 / 多图 ----------
+// 图片本体用 data URI 或外链存在 url 字段；头像与立绘只是 character_images 里的两张主图引用。
+router.get('/characters/:id/images', async (req, res) => {
+  const character = await getCharacter(req.params.id)
+  if (!character) return res.status(404).json({ error: '角色不存在' })
+  res.json(await listCharacterImages(character.id))
+})
+
+router.post('/characters/:id/images', async (req, res) => {
+  const character = await getCharacter(req.params.id)
+  if (!character) return res.status(404).json({ error: '角色不存在' })
+  const body = req.body ?? {}
+  const url = str(body.url)
+  if (!url) return res.status(400).json({ error: '图片地址不能为空' })
+  if (!/^(https?:\/\/|data:image\/)/i.test(url)) {
+    return res.status(400).json({ error: '图片地址必须是 http(s) 链接或图片 data URI' })
+  }
+
+  const id = newId()
+  const kind = imageKind(body.kind)
+  await db.prepare(
+    `INSERT INTO character_images
+     (id, character_id, project_id, kind, source, name, url, prompt, sort_order, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(
+    id,
+    character.id,
+    character.project_id,
+    kind,
+    imageSource(body.source),
+    str(body.name).slice(0, 120),
+    url,
+    str(body.prompt).slice(0, 2000),
+    await nextImageOrder(character.id),
+    now()
+  )
+
+  // 新增时若直接指定头像/立绘，就顺手设为主图，少一次请求
+  if (kind === 'avatar' || kind === 'portrait') {
+    const column = kind === 'avatar' ? 'avatar_image_id' : 'portrait_image_id'
+    await db.prepare(`UPDATE characters SET ${column} = ?, updated_at = ? WHERE id = ?`).run(id, now(), character.id)
+  }
+  await touchCharacter(character.id)
+  res.status(201).json(await characterDetail(character.id))
+})
+
+router.patch('/character-images/:id', async (req, res) => {
+  const image = await getCharacterImage(req.params.id)
+  if (!image) return res.status(404).json({ error: '图片不存在' })
+  const body = req.body ?? {}
+  const updates = []
+  const values = []
+  for (const [key, column] of Object.entries({ name: 'name', url: 'url', prompt: 'prompt' })) {
+    if (body[key] === undefined) continue
+    updates.push(`${column} = ?`)
+    values.push(str(body[key]))
+  }
+  if (body.kind !== undefined) {
+    updates.push('kind = ?')
+    values.push(imageKind(body.kind))
+  }
+  if (body.source !== undefined) {
+    updates.push('source = ?')
+    values.push(imageSource(body.source))
+  }
+  if (!updates.length) return res.json(await characterDetail(image.character_id))
+  await db.prepare(`UPDATE character_images SET ${updates.join(', ')} WHERE id = ?`).run(...values, image.id)
+  await touchCharacter(image.character_id)
+  res.json(await characterDetail(image.character_id))
+})
+
+router.delete('/character-images/:id', async (req, res) => {
+  const image = await getCharacterImage(req.params.id)
+  if (!image) return res.status(404).json({ error: '图片不存在' })
+  const character = await getCharacter(image.character_id)
+  if (!character) return res.status(404).json({ error: '角色不存在' })
+
+  // 主图被删时先清空引用，避免角色详情 join 到空图
+  const clear = []
+  const values = []
+  if (character.avatar_image_id === image.id) {
+    clear.push('avatar_image_id = NULL')
+  }
+  if (character.portrait_image_id === image.id) {
+    clear.push('portrait_image_id = NULL')
+  }
+  if (clear.length) {
+    await db.prepare(`UPDATE characters SET ${clear.join(', ')} WHERE id = ?`).run(character.id)
+  }
+  await db.prepare('UPDATE character_outfits SET image_id = NULL WHERE image_id = ?').run(image.id)
+  await db.prepare('DELETE FROM character_images WHERE id = ?').run(image.id)
+  await touchCharacter(character.id)
+  res.json(await characterDetail(character.id))
+})
+
+async function setPrimaryImage(characterId, imageId, column) {
+  const character = await getCharacter(characterId)
+  if (!character) return { status: 404, error: '角色不存在' }
+  if (imageId) {
+    const image = await getCharacterImage(imageId)
+    if (!image || image.character_id !== characterId) return { status: 400, error: '图片不属于该角色' }
+  }
+  await db.prepare(`UPDATE characters SET ${column} = ?, updated_at = ? WHERE id = ?`).run(imageId || null, now(), characterId)
+  await touchCharacter(characterId)
+  return { status: 200, character: await characterDetail(characterId) }
+}
+
+router.post('/characters/:id/avatar', async (req, res) => {
+  const result = await setPrimaryImage(req.params.id, str(req.body?.imageId), 'avatar_image_id')
+  if (result.error) return res.status(result.status).json({ error: result.error })
+  res.json(result.character)
+})
+
+router.post('/characters/:id/portrait', async (req, res) => {
+  const result = await setPrimaryImage(req.params.id, str(req.body?.imageId), 'portrait_image_id')
+  if (result.error) return res.status(result.status).json({ error: result.error })
+  res.json(result.character)
 })
 
 export default router

@@ -14,6 +14,7 @@ import type {
   Character,
   CharacterBasic,
   CharacterField,
+  CharacterImage,
   CharacterStage,
   CharacterStageField,
   ChatMessage,
@@ -266,6 +267,48 @@ export const api = {
   updateCharacter: (id: string, patch: Partial<Record<CharacterField, string | null>>) =>
     request<CharacterBasic>(`/characters/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }),
   deleteCharacter: (id: string) => request<{ ok: boolean }>(`/characters/${id}`, { method: 'DELETE' }),
+
+  // ---------- 角色头像 / 立绘 / 多图 ----------
+  listCharacterImages: (characterId: string) => request<CharacterImage[]>(`/characters/${characterId}/images`),
+  createCharacterImage: (
+    characterId: string,
+    payload: { url: string; kind?: string; source?: string; name?: string; prompt?: string }
+  ) => request<Character>(`/characters/${characterId}/images`, { method: 'POST', body: JSON.stringify(payload) }),
+  updateCharacterImage: (
+    imageId: string,
+    patch: { name?: string; kind?: string; source?: string; url?: string; prompt?: string }
+  ) => request<Character>(`/character-images/${imageId}`, { method: 'PATCH', body: JSON.stringify(patch) }),
+  deleteCharacterImage: (imageId: string) => request<Character>(`/character-images/${imageId}`, { method: 'DELETE' }),
+  setCharacterAvatar: (characterId: string, imageId: string) =>
+    request<Character>(`/characters/${characterId}/avatar`, {
+      method: 'POST',
+      body: JSON.stringify({ imageId })
+    }),
+  setCharacterPortrait: (characterId: string, imageId: string) =>
+    request<Character>(`/characters/${characterId}/portrait`, {
+      method: 'POST',
+      body: JSON.stringify({ imageId })
+    }),
+
+  // ---------- 角色服装（按章节变化） ----------
+  createCharacterOutfit: (
+    characterId: string,
+    payload: { name?: string; description?: string; period?: string; chapterId?: string | null; imageId?: string | null }
+  ) => request<Character>(`/characters/${characterId}/outfits`, { method: 'POST', body: JSON.stringify(payload) }),
+  updateCharacterOutfit: (
+    outfitId: string,
+    patch: Partial<{
+      name: string
+      description: string
+      period: string
+      chapterId: string | null
+      imageId: string | null
+      sortOrder: number
+    }>
+  ) => request<Character>(`/character-outfits/${outfitId}`, { method: 'PATCH', body: JSON.stringify(patch) }),
+  deleteCharacterOutfit: (outfitId: string) =>
+    request<Character>(`/character-outfits/${outfitId}`, { method: 'DELETE' }),
+
   createCharacterStage: (
     characterId: string,
     payload: { name?: string; period?: string; chapterId?: string | null; isCurrent?: boolean }

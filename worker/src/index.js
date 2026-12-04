@@ -25,7 +25,9 @@ async function ensureSchema(DB) {
       }
       // 老库补列：重复执行时 D1 报 duplicate column，属预期，直接忽略
       for (const alter of [
-        'ALTER TABLE providers ADD COLUMN preset TEXT NOT NULL DEFAULT \'\''
+        'ALTER TABLE providers ADD COLUMN preset TEXT NOT NULL DEFAULT \'\'',
+        'ALTER TABLE characters ADD COLUMN avatar_image_id TEXT',
+        'ALTER TABLE characters ADD COLUMN portrait_image_id TEXT'
       ]) {
         try {
           await DB.prepare(alter).run()

@@ -878,6 +878,12 @@ export const useNovelStore = defineStore('novel', () => {
     selection.value = null
     focusBlockId.value = null
     ensureTab('character', id)
+    // 角色列表不带图片正文（避免大 data URI 拖慢列表），打开编辑页时再取完整详情
+    try {
+      syncCharacter(await api.getCharacter(id))
+    } catch {
+      /* 列表里已有基础信息，详情加载失败不阻断切页 */
+    }
     await loadAttributes('character', id)
   }
 
@@ -940,6 +946,120 @@ export const useNovelStore = defineStore('novel', () => {
         void flushCharacter(current.id)
       }, 700)
     )
+  }
+
+  type CharacterImageInput = {
+    url: string
+    kind?: string
+    source?: string
+    name?: string
+    prompt?: string
+  }
+
+  async function addCharacterImage(characterId: string, payload: CharacterImageInput) {
+    try {
+      const updated = await api.createCharacterImage(characterId, payload)
+      syncCharacter(updated)
+      return updated
+    } catch (error) {
+      setError(`添加角色图片失败：${messageOf(error)}`)
+      return null
+    }
+  }
+
+  async function updateCharacterImage(imageId: string, patch: { name?: string; kind?: string; source?: string; url?: string; prompt?: string }) {
+    try {
+      const updated = await api.updateCharacterImage(imageId, patch)
+      syncCharacter(updated)
+      return updated
+    } catch (error) {
+      setError(`更新角色图片失败：${messageOf(error)}`)
+      return null
+    }
+  }
+
+  async function deleteCharacterImage(imageId: string) {
+    try {
+      const updated = await api.deleteCharacterImage(imageId)
+      syncCharacter(updated)
+      return updated
+    } catch (error) {
+      setError(`删除角色图片失败：${messageOf(error)}`)
+      return null
+    }
+  }
+
+  async function setCharacterAvatar(characterId: string, imageId: string) {
+    try {
+      const updated = await api.setCharacterAvatar(characterId, imageId)
+      syncCharacter(updated)
+      return updated
+    } catch (error) {
+      setError(`设置头像失败：${messageOf(error)}`)
+      return null
+    }
+  }
+
+  async function setCharacterPortrait(characterId: string, imageId: string) {
+    try {
+      const updated = await api.setCharacterPortrait(characterId, imageId)
+      syncCharacter(updated)
+      return updated
+    } catch (error) {
+      setError(`设置立绘失败：${messageOf(error)}`)
+      return null
+    }
+  }
+
+  type CharacterOutfitInput = {
+    name?: string
+    description?: string
+    period?: string
+    chapterId?: string | null
+    imageId?: string | null
+  }
+
+  async function addCharacterOutfit(characterId: string, payload: CharacterOutfitInput) {
+    try {
+      const updated = await api.createCharacterOutfit(characterId, payload)
+      syncCharacter(updated)
+      return updated
+    } catch (error) {
+      setError(`添加服装记录失败：${messageOf(error)}`)
+      return null
+    }
+  }
+
+  async function updateCharacterOutfit(
+    outfitId: string,
+    patch: {
+      name?: string
+      description?: string
+      period?: string
+      chapterId?: string | null
+      imageId?: string | null
+      sortOrder?: number
+    }
+  ) {
+    try {
+      const updated = await api.updateCharacterOutfit(outfitId, patch)
+      syncCharacter(updated)
+      return updated
+    } catch (error) {
+      setError(`更新服装记录失败：${messageOf(error)}`)
+      return null
+    }
+  }
+
+  async function deleteCharacterOutfit(outfitId: string) {
+    try {
+      const updated = await api.deleteCharacterOutfit(outfitId)
+      syncCharacter(updated)
+      return updated
+    } catch (error) {
+      setError(`删除服装记录失败：${messageOf(error)}`)
+      return null
+    }
   }
 
   function editStageField(stageId: string, field: CharacterStageField, value: string | null) {
@@ -2098,6 +2218,14 @@ export const useNovelStore = defineStore('novel', () => {
     createCharacter,
     deleteCharacter,
     editCharacterField,
+    addCharacterImage,
+    updateCharacterImage,
+    deleteCharacterImage,
+    setCharacterAvatar,
+    setCharacterPortrait,
+    addCharacterOutfit,
+    updateCharacterOutfit,
+    deleteCharacterOutfit,
     editStageField,
     addCharacterStage,
     deleteCharacterStage,

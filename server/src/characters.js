@@ -1,6 +1,8 @@
 import { db } from './db.js'
 import {
   mapCharacter,
+  mapCharacterImage,
+  mapCharacterOutfit,
   mapCharacterRelation,
   mapCharacterSkill,
   mapCharacterStage,
@@ -26,6 +28,17 @@ export async  function listStatusLogs(characterId) {
     .all(characterId)).map(mapCharacterStatusLog)
 }
 
+export async function listOutfits(characterId) {
+  return (await db
+    .prepare(
+      `SELECT o.*, img.url AS image_url
+       FROM character_outfits o
+       LEFT JOIN character_images img ON img.id = o.image_id
+       WHERE o.character_id = ? ORDER BY o.sort_order ASC, o.created_at ASC`
+    )
+    .all(characterId)).map(mapCharacterOutfit)
+}
+
 async function chapterResolver(projectId) {
   const chapters = await db
     .prepare('SELECT id FROM chapters WHERE project_id = ? ORDER BY sort_order ASC, created_at ASC')
@@ -42,6 +55,18 @@ function latestStatus(logs, resolve) {
     }
   }
   return best?.log.status ?? 'alive'
+}
+
+/** 全书时间线上最新的一条服装（前端按当前章节还会再解析一次） */
+function latestOutfit(outfits, resolve) {
+  let best = null
+  for (const outfit of outfits) {
+    const index = resolve(outfit.chapterId, outfit.period)
+    if (!best || index > best.index || (index === best.index && outfit.createdAt >= best.outfit.createdAt)) {
+      best = { index, outfit }
+    }
+  }
+  return best?.outfit ?? null
 }
 
 /**
@@ -84,25 +109,41 @@ export async  function listRelations(characterId) {
   )
 }
 
-export async  function characterDetail(characterId) {
-  const row = await db.prepare('SELECT * FROM characters WHERE id = ?').get(characterId)
+export async function listCharacterImages(characterId) {
+  return (await db
+    .prepare('SELECT * FROM character_images WHERE character_id = ? ORDER BY sort_order ASC, created_at ASC')
+    .all(characterId)).map(mapCharacterImage)
+}
+
+const CHARACTER_WITH_IMAGES = `SELECT c.*, av.url AS avatar_url, po.url AS portrait_url
+  FROM characters c
+  LEFT JOIN character_images av ON av.id = c.avatar_image_id
+  LEFT JOIN character_images po ON po.id = c.portrait_image_id`
+
+export async function characterDetail(characterId, { includeImages = true } = {}) {
+  const row = await db.prepare(`${CHARACTER_WITH_IMAGES} WHERE c.id = ?`).get(characterId)
   if (!row) return null
   const statusLogs = await listStatusLogs(characterId)
+  const resolve = await chapterResolver(row.project_id)
+  const outfits = await listOutfits(characterId)
   return {
     ...mapCharacter(row),
     stages: await listStages(characterId),
     skills: await listSkills(characterId),
     statusLogs,
-    currentStatus: latestStatus(statusLogs, await chapterResolver(row.project_id)),
-    relationships: await listRelations(characterId)
+    currentStatus: latestStatus(statusLogs, resolve),
+    outfits,
+    currentOutfit: latestOutfit(outfits, resolve),
+    relationships: await listRelations(characterId),
+    images: includeImages ? await listCharacterImages(characterId) : []
   }
 }
 
-export async  function listCharacterDetails(projectId) {
+export async function listCharacterDetails(projectId) {
   const rows = await db
-    .prepare('SELECT * FROM characters WHERE project_id = ? ORDER BY sort_order ASC, created_at ASC')
+    .prepare(`${CHARACTER_WITH_IMAGES} WHERE c.project_id = ? ORDER BY c.sort_order ASC, c.created_at ASC`)
     .all(projectId)
-  return await Promise.all(rows.map(async (row) => await characterDetail(row.id)))
+  return await Promise.all(rows.map(async (row) => await characterDetail(row.id, { includeImages: false })))
 }
 
 export async  function ensureCurrentStage(characterId) {

@@ -29,6 +29,10 @@ function characterCurrent(character: Character): CharacterSnapshot {
     character: {
       id: character.id,
       projectId: character.projectId,
+      avatarUrl: character.avatarUrl ?? '',
+      portraitUrl: character.portraitUrl ?? '',
+      avatarImageId: character.avatarImageId ?? null,
+      portraitImageId: character.portraitImageId ?? null,
       name: character.name,
       alias: character.alias,
       role: character.role,

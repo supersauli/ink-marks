@@ -1,6 +1,6 @@
 import { Router } from 'express'
 import { db } from '../db.js'
-import { mapItem } from '../mappers.js'
+import { mapCharacterOutfit, mapItem } from '../mappers.js'
 import { createChapterResolver, resolveDebutIndex } from '../chapterOrder.js'
 
 const router = Router()
@@ -15,6 +15,16 @@ router.get('/overview', async (req, res) => {
   const characters = await db
     .prepare('SELECT * FROM characters WHERE project_id = ? ORDER BY sort_order ASC, created_at ASC')
     .all(projectId)
+
+  // 总览只需要主图 URL，不把整张图片表拉进来
+  const imageRows = await db
+    .prepare(`SELECT c.id AS character_id, av.url AS avatar_url, po.url AS portrait_url
+      FROM characters c
+      LEFT JOIN character_images av ON av.id = c.avatar_image_id
+      LEFT JOIN character_images po ON po.id = c.portrait_image_id
+      WHERE c.project_id = ?`)
+    .all(projectId)
+  const imageByCharacter = new Map(imageRows.map((row) => [row.character_id, row]))
 
   const template = await db
     .prepare("SELECT id FROM card_templates WHERE project_id = ? AND kind = 'character'")
@@ -54,6 +64,29 @@ router.get('/overview', async (req, res) => {
 
   const resolve = createChapterResolver(chapters)
   const chapterIds = chapters.map((chapter) => chapter.id)
+
+  const outfitRows = (await db
+    .prepare(
+      `SELECT o.*, img.url AS image_url FROM character_outfits o
+       LEFT JOIN character_images img ON img.id = o.image_id
+       ORDER BY o.sort_order ASC, o.created_at ASC`
+    ).all()).filter((row) => characterIds.has(row.character_id))
+  const outfitsByCharacter = new Map()
+  for (const row of outfitRows) {
+    const list = outfitsByCharacter.get(row.character_id) ?? []
+    list.push({ ...mapCharacterOutfit(row), index: resolve(row.chapter_id, row.period) })
+    outfitsByCharacter.set(row.character_id, list)
+  }
+  const outfitAt = (characterId, chapterIndex) => {
+    const list = outfitsByCharacter.get(characterId) ?? []
+    let best = null
+    for (const outfit of list) {
+      if (outfit.index <= chapterIndex && (!best || outfit.index >= best.index)) best = outfit
+    }
+    if (!best) return null
+    const { index: _index, ...outfit } = best
+    return outfit
+  }
 
   const valueMap = new Map()
   for (const row of values) valueMap.set(`${row.entity_id}:${row.field_id}`, row.value)
@@ -213,7 +246,8 @@ router.get('/overview', async (req, res) => {
         status,
         attributes,
         items: heldItems,
-        skills: availableSkills
+        skills: availableSkills,
+        outfit: outfitAt(character.id, chapterIndex)
       }
     })
     return {
@@ -224,6 +258,9 @@ router.get('/overview', async (req, res) => {
       debut: character.debut ?? '',
       debutChapterId: character.debut_chapter_id ?? null,
       debutIndex,
+      avatarUrl: imageByCharacter.get(character.id)?.avatar_url ?? '',
+      portraitUrl: imageByCharacter.get(character.id)?.portrait_url ?? '',
+      currentOutfit: outfitAt(character.id, chapters.length - 1),
       cells
     }
   })
