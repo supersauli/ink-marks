@@ -26,7 +26,7 @@ const EDITOR_SYSTEM = `你是一位资深的中文小说编辑与写手，擅长
 5. 若提供了【写作风格】，其中关于视角、人称、句式、语气与禁忌的要求优先级高于你自己的默认文风，必须严格遵守；
 6. 使用简体中文，标点符合中文规范，不要出现明显的 AI 腔套话。`
 
-const CHAT_SYSTEM = `你是一位陪伴作者写小说的中文创作助手。你可以讨论情节、人物动机、节奏与文风，也可以按作者要求给出改写建议。
+const CHAT_SYSTEM = `你是一位陪伴作者写小说的中文创作助手。你可以讨论情节、人物动机、节奏与文风，也可以按作者要求给出改写建议；必要时你能直接把改动写进作品（角色、大纲、章节、物品、记事本、属性卡模板）。
 
 要求：
 1. 回答具体、简洁，优先给出可执行的建议或示例文字；
@@ -174,7 +174,14 @@ ${options.instruction}
   ]
 }
 
-export function buildChatSystemPrompt(context: WritingContext): string {
+export function buildChatSystemPrompt(
+  context: WritingContext,
+  options: { index?: string; protocol?: string } = {}
+): string {
   const block = contextBlock(context)
-  return block ? `${CHAT_SYSTEM}\n\n【当前创作上下文】\n${block}` : CHAT_SYSTEM
+  const parts = [CHAT_SYSTEM]
+  if (block) parts.push(`【当前创作上下文】\n${block}`)
+  if (options.index) parts.push(options.index)
+  if (options.protocol) parts.push(options.protocol)
+  return parts.join('\n\n')
 }

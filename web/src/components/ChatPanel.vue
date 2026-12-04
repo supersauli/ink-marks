@@ -6,6 +6,8 @@ import { useSettingsStore } from '../stores/settings'
 import { buildChatSystemPrompt, type WritingContext } from '../utils/prompts'
 import { buildCharacterContext } from '../utils/characterContext'
 import { buildContextSections } from '../utils/contextSections'
+import { AGENT_PROTOCOL, buildObjectIndex, snapshotOf } from '../utils/agentTools'
+import AgentActions from './AgentActions.vue'
 import ContextInspector from './ContextInspector.vue'
 import { formatTime } from '../utils/format'
 import ModelSelect from './ModelSelect.vue'
@@ -62,6 +64,21 @@ const bigContextHint = computed(() => {
 // 勾了什么就有几个页签，内容是真正会发给模型的那几段
 const contextSections = computed(() => buildContextSections(buildContext()))
 
+// 可编辑对象索引：模型据此拿到合法 id，读动作则按需回填完整内容
+const workspace = computed(() =>
+  snapshotOf({
+    projectId: novel.projectId,
+    project: novel.project,
+    outlines: novel.outlines,
+    chapters: novel.chapters,
+    characters: novel.characters,
+    items: novel.items,
+    templates: novel.templates,
+    notes: novel.projectNotes
+  })
+)
+const objectIndex = computed(() => buildObjectIndex(workspace.value))
+
 const suggestions = [
   '帮我分析这一章的情节节奏是否合理',
   '这个人物做这件事的动机站得住吗？',
@@ -116,7 +133,10 @@ function buildContext(): WritingContext {
 function send() {
   const text = input.value.trim()
   if (!text || chat.sending) return
-  const systemPrompt = buildChatSystemPrompt(buildContext())
+  const systemPrompt = buildChatSystemPrompt(buildContext(), {
+    index: objectIndex.value,
+    protocol: AGENT_PROTOCOL
+  })
   input.value = ''
   chat.draft = ''
   resizeInput()
@@ -302,7 +322,7 @@ watch(
 
       <div v-for="message in chat.visibleMessages" :key="message.id" class="msg" :class="message.role">
         <div v-if="message.role === 'assistant'" class="msg-avatar">✦</div>
-        <div class="msg-body">
+        <div class="msg-body" :class="{ 'msg-wide': message.actions?.length }">
           <div class="msg-meta">
             {{ message.role === 'user' ? '你' : message.modelName || 'AI' }}
             <span v-if="message.createdAt">· {{ formatTime(message.createdAt) }}</span>
@@ -312,6 +332,7 @@ watch(
             <span v-if="message.id === streamingId" class="cursor">▍</span>
           </div>
           <UsageBadge v-if="message.role === 'assistant' && message.usage" :usage="message.usage" />
+          <AgentActions v-if="message.role === 'assistant' && message.actions?.length" :actions="message.actions" />
           <div v-if="message.role === 'assistant' && message.content" class="msg-actions">
             <button class="mini-link" @click="copyText(message.content)">复制</button>
             <button class="mini-link" @click="chat.draft = `基于下面的内容继续展开：\n\n${message.content}\n\n`">
@@ -320,6 +341,8 @@ watch(
           </div>
         </div>
       </div>
+
+      <div v-if="chat.sending && chat.status" class="status-line">{{ chat.status }}</div>
 
       <div v-if="chat.sending && chat.thinking" class="thinking-block">
         <span class="thinking-label">模型思考中…</span>
@@ -556,6 +579,15 @@ watch(
 }
 .msg.user .msg-body {
   align-items: flex-end;
+}
+.msg-body.msg-wide {
+  max-width: 100%;
+  flex: 1;
+}
+.status-line {
+  font-size: 11px;
+  color: var(--muted);
+  padding: 2px 4px;
 }
 .msg-meta {
   font-size: 10.5px;

@@ -3,11 +3,20 @@ import { defineStore } from 'pinia'
 import { api, streamChat } from '../api/client'
 import type { ChatMessage, UsageStats } from '../api/types'
 import { useSettingsStore } from './settings'
+import { useNovelStore } from './novel'
+import { parseAgentReply, executeRead, snapshotOf, stripProtocol, type AgentAction } from '../utils/agentTools'
+
+// 读动作自动回填，最多三轮；防止模型在「要数据」上无限打转
+const MAX_TOOL_ROUNDS = 3
+
+// 对话条目：actions 只活在当前会话里，不落库（刷新后待确认卡片会消失）
+type ChatEntry = ChatMessage & { actions?: AgentAction[] }
 
 export const useChatStore = defineStore('chat', () => {
-  const messages = ref<ChatMessage[]>([])
+  const messages = ref<ChatEntry[]>([])
   const sending = ref(false)
   const thinking = ref('')
+  const status = ref('')
   const error = ref('')
   const CHAT_OPEN_KEY = 'moji:chat-open'
   const open = ref(localStorage.getItem(CHAT_OPEN_KEY) !== '0')
@@ -99,32 +108,84 @@ export const useChatStore = defineStore('chat', () => {
     if (systemPrompt) payloadMessages.push({ role: 'system', content: systemPrompt })
     payloadMessages.push(...history)
 
+    // 快照用于执行读动作、生成改动对比；取发送时刻的状态，避免流式过程中被本地编辑干扰
+    const novel = useNovelStore()
+    const snapshot = snapshotOf({
+      projectId: pid,
+      project: novel.project,
+      outlines: novel.outlines,
+      chapters: novel.chapters,
+      characters: novel.characters,
+      items: novel.items,
+      templates: novel.templates,
+      notes: novel.projectNotes
+    })
+
+    const working = [...payloadMessages]
     sending.value = true
     thinking.value = ''
+    status.value = ''
     controller = new AbortController()
     let usage: UsageStats | null = null
     try {
-      await streamChat(
-        { modelId: model.id, messages: payloadMessages, projectId: pid, scene: 'chat' },
-        {
-          onDelta: (delta) => {
-            if (projectId.value !== pid) return
-            const target = messages.value[index]
-            if (target) target.content += delta
+      for (let round = 0; round <= MAX_TOOL_ROUNDS; round += 1) {
+        let raw = ''
+        const target = messages.value[index]
+        if (target) target.content = ''
+        await streamChat(
+          { modelId: model.id, messages: working, projectId: pid, scene: 'chat' },
+          {
+            onDelta: (delta) => {
+              if (projectId.value !== pid) return
+              raw += delta
+              const current = messages.value[index]
+              if (current) current.content = stripProtocol(raw)
+            },
+            onReasoning: (delta) => {
+              if (projectId.value !== pid) return
+              thinking.value += delta
+            },
+            onUsage: (value) => {
+              usage = value
+              if (projectId.value !== pid) return
+              const current = messages.value[index]
+              if (current) current.usage = value
+            }
           },
-          onReasoning: (delta) => {
-            if (projectId.value !== pid) return
-            thinking.value += delta
-          },
-          onUsage: (value) => {
-            usage = value
-            if (projectId.value !== pid) return
-            const target = messages.value[index]
-            if (target) target.usage = value
+          controller.signal
+        )
+
+        const parsed = parseAgentReply(raw)
+
+        // 读动作：立刻执行，把真实数据回填，再让模型继续
+        if (parsed.tool) {
+          if (round === MAX_TOOL_ROUNDS) {
+            error.value = '模型连续多次请求读取数据，没有得出结论，请把问题拆小一点再问。'
+            break
           }
-        },
-        controller.signal
-      )
+          status.value = `正在读取${parsed.tool.resource === 'character' ? '角色' : '作品'}数据…`
+          const result = await executeRead(parsed.tool, snapshot)
+          working.push({ role: 'assistant', content: raw })
+          working.push({
+            role: 'user',
+            content: `【工具结果：${parsed.tool.tool} ${parsed.tool.resource}】\n${result}\n\n以上是作品里的真实数据。需要改动就按要求输出动作 JSON，不需要就正常回答作者。`
+          })
+          status.value = ''
+          continue
+        }
+
+        const current = messages.value[index]
+        if (current) {
+          if (parsed.actions?.length) {
+            current.content = parsed.text || parsed.reply || `准备修改 ${parsed.actions.length} 处内容，确认后应用。`
+            current.actions = parsed.actions
+          } else {
+            current.content = parsed.text || stripProtocol(raw)
+          }
+        }
+        if (parsed.invalid) error.value = parsed.invalid
+        break
+      }
     } catch (err) {
       const message = err as Error
       if (message.name !== 'AbortError') {
@@ -133,12 +194,14 @@ export const useChatStore = defineStore('chat', () => {
     } finally {
       sending.value = false
       thinking.value = ''
+      status.value = ''
       controller = null
       if (projectId.value !== pid) return
-      const finalContent = messages.value[index]?.content ?? ''
-      if (!finalContent.trim()) {
+      const finalMessage = messages.value[index]
+      const finalContent = finalMessage?.content ?? ''
+      if (!finalContent.trim() && !finalMessage?.actions?.length) {
         messages.value.splice(index, 1)
-      } else {
+      } else if (finalContent.trim()) {
         api
           .saveChatMessage({ projectId: pid, role: 'assistant', content: finalContent, modelName: model.name, usage })
           .then((saved) => {
@@ -174,6 +237,7 @@ export const useChatStore = defineStore('chat', () => {
     lastAssistant,
     sending,
     thinking,
+    status,
     error,
     open,
     projectId,
