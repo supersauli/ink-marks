@@ -1,7 +1,7 @@
 import { Router } from 'express'
 import { db } from '../db.js'
 import { mapItem } from '../mappers.js'
-import { createChapterResolver } from '../chapterOrder.js'
+import { createChapterResolver, resolveDebutIndex } from '../chapterOrder.js'
 
 const router = Router()
 
@@ -135,10 +135,10 @@ router.get('/overview', async (req, res) => {
     const characterStages = stagesByCharacter.get(character.id) ?? []
     const characterSkills = skillsByCharacter.get(character.id) ?? []
     const characterStatuses = statusByCharacter.get(character.id) ?? []
-    // 登场章节：显式关联优先，其次从「第 3 章」等文字解析；没有填写则视为从第一章开始在场
-    const debutIndex = resolve(character.debut_chapter_id ?? null, character.debut)
+    // 登场章节：显式关联优先，其次从「第 3 章」等文字解析；都没填就当作还没进入任何章节
+    const debutIndex = resolveDebutIndex(chapters, character.debut_chapter_id ?? null, character.debut)
     const cells = chapterIds.map((chapterId, chapterIndex) => {
-      const debuted = chapterIndex >= debutIndex
+      const debuted = debutIndex !== null && chapterIndex >= debutIndex
       if (!debuted) {
         return {
           chapterId,

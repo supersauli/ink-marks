@@ -424,7 +424,7 @@ export interface OverviewCharacter {
   gender: string
   debut: string
   debutChapterId: string | null
-  debutIndex: number
+  debutIndex: number | null
   cells: OverviewCell[]
 }
 

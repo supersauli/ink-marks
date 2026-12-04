@@ -24,6 +24,7 @@ import BackupDialog from './components/BackupDialog.vue'
 import Toast from './components/Toast.vue'
 
 const THEME_KEY = 'moji:theme'
+const SIDEBAR_KEY = 'moji:sidebar-collapsed'
 
 const novel = useNovelStore()
 const chat = useChatStore()
@@ -51,6 +52,17 @@ function toggleTheme() {
   applyTheme()
 }
 
+const sidebarCollapsed = ref(localStorage.getItem(SIDEBAR_KEY) === '1')
+
+function toggleSidebar() {
+  sidebarCollapsed.value = !sidebarCollapsed.value
+  try {
+    localStorage.setItem(SIDEBAR_KEY, sidebarCollapsed.value ? '1' : '0')
+  } catch {
+    /* 忽略存储失败 */
+  }
+}
+
 onMounted(async () => {
   initTheme()
   await Promise.all([settings.load(), novel.bootstrap()])
@@ -70,10 +82,15 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="app-shell">
-    <TopBar :theme="theme" @toggle-theme="toggleTheme" />
+    <TopBar
+      :theme="theme"
+      :sidebar-collapsed="sidebarCollapsed"
+      @toggle-theme="toggleTheme"
+      @toggle-sidebar="toggleSidebar"
+    />
 
-    <div class="app-body">
-      <Sidebar />
+    <div class="app-body" :class="{ 'sidebar-hidden': sidebarCollapsed }">
+      <Sidebar v-if="!sidebarCollapsed" @collapse="toggleSidebar" />
 
       <main class="workspace">
         <DocTabs />
@@ -167,6 +184,9 @@ onBeforeUnmount(() => {
   }
   .workspace {
     flex-basis: calc(100% - 220px);
+  }
+  .app-body.sidebar-hidden .workspace {
+    flex-basis: 100%;
   }
   :deep(.chat-panel) {
     width: 100%;

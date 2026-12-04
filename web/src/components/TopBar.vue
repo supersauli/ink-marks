@@ -5,8 +5,8 @@ import { useChatStore } from '../stores/chat'
 import { useSettingsStore } from '../stores/settings'
 import ModelSelect from './ModelSelect.vue'
 
-defineProps<{ theme: 'light' | 'dark' }>()
-const emit = defineEmits<{ (event: 'toggle-theme'): void }>()
+defineProps<{ theme: 'light' | 'dark'; sidebarCollapsed: boolean }>()
+const emit = defineEmits<{ (event: 'toggle-theme'): void; (event: 'toggle-sidebar'): void }>()
 
 const novel = useNovelStore()
 const chat = useChatStore()
@@ -42,6 +42,16 @@ function renameProject() {
 
 <template>
   <header class="topbar">
+    <button
+      class="btn btn-icon btn-ghost"
+      :title="sidebarCollapsed ? '展开左侧作品结构' : '收起左侧作品结构'"
+      @click="emit('toggle-sidebar')"
+    >
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <path d="M4 6h16M4 12h16M4 18h16" />
+      </svg>
+    </button>
+
     <div class="brand">
       <span class="brand-mark">墨</span>
       <span class="brand-name">墨迹</span>

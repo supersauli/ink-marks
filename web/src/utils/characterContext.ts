@@ -114,12 +114,15 @@ function stagePosition(stage: CharacterStage, positions: Map<string, number>) {
   return ordinal ? Math.max(0, ordinal - 1) : 0
 }
 
-export function resolveDebutIndex(chapters: ChapterMeta[], character: Character) {
+/** 登场章节和文字都没填时返回 null：这个角色还没进入任何章节，不带进按章解析的上下文 */
+export function resolveDebutIndex(chapters: ChapterMeta[], character: Character): number | null {
   const positions = chapterPositions(chapters)
   if (character.debutChapterId && positions.has(character.debutChapterId)) {
     return positions.get(character.debutChapterId) as number
   }
-  const ordinal = parseChapterOrdinal(character.debut)
+  const text = String(character.debut ?? '').trim()
+  if (!text) return null
+  const ordinal = parseChapterOrdinal(text)
   return ordinal ? Math.max(0, ordinal - 1) : 0
 }
 
@@ -303,7 +306,7 @@ export function buildCharacterContext(
       id: character.id,
       name: character.name || '未命名角色',
       role: character.role,
-      debuted: chapterIndex < 0 || chapterIndex >= debutIndex,
+      debuted: chapterIndex < 0 || (debutIndex !== null && chapterIndex >= debutIndex),
       stageName: resolution.stage?.name ?? '（无可用阶段）',
       stageNote: resolution.note,
       currentStageName: currentStage?.name ?? '',

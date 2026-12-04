@@ -37,8 +37,8 @@ const statusLabel = computed(() => {
 const debuted = computed(() => props.cell?.debuted !== false)
 
 const debutChapter = computed(() => {
-  if (!props.character) return null
-  const index = props.character.debutIndex
+  const index = props.character?.debutIndex
+  if (index === null || index === undefined) return null
   const chapter = props.chapters[index]
   return chapter ? { index, title: chapter.title } : null
 })
@@ -124,7 +124,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
               {{ character.name }} 首次登场于第 {{ debutChapter.index + 1 }} 章「{{ debutChapter.title }}」，此前不参与本章情节。
             </template>
             <template v-else>
-              还没有设置首次登场章节。到角色页填写「登场」后，这里就会按章显示在场状态。
+              还没有设置首次登场章节，暂时不进入任何章节。到角色页填写「登场章节」或「登场」文字后，这里就会按章显示在场状态。
             </template>
           </div>
         </div>

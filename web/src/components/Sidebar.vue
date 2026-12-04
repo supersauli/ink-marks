@@ -5,6 +5,7 @@ import type { ChapterMatchField, ChapterSearchResult, TemplateKind } from '../ap
 import { formatRelative, itemStatusLabels, statusLabels, templateKindLabels } from '../utils/format'
 
 const novel = useNovelStore()
+const emit = defineEmits<{ (event: 'collapse'): void }>()
 const navTab = ref<'outline' | 'character' | 'item' | 'chapter' | 'template' | 'note'>('chapter')
 
 const outlineCount = computed(() => novel.outlines.length)
@@ -169,6 +170,7 @@ function currentStageOf(character: { stages: Array<{ name: string; isCurrent: bo
 <template>
   <aside class="sidebar">
     <div class="side-brand">
+      <button class="side-collapse" title="收起左侧栏" @click="emit('collapse')">«</button>
       <span class="side-title">作品结构</span>
       <span class="side-count">
         {{ outlineCount }} 条大纲 · {{ characterCount }} 个角色 · {{ itemCount }} 件物品 · {{ chapterCount }} 章
@@ -549,10 +551,28 @@ function currentStageOf(character: { stages: Array<{ name: string; isCurrent: bo
 }
 
 .side-brand {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 3px;
   padding: 14px 16px 10px;
+}
+.side-collapse {
+  position: absolute;
+  top: 12px;
+  right: 10px;
+  width: 22px;
+  height: 22px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1;
+}
+.side-collapse:hover {
+  background: var(--surface-3);
+  color: var(--accent);
 }
 .side-title {
   font-size: 13px;

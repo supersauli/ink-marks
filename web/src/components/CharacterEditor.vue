@@ -358,7 +358,7 @@ function removeSkill(skill: CharacterSkill) {
             <label class="field">
               <span class="field-label">登场章节</span>
               <select class="field-input" :value="character.debutChapterId ?? ''" @change="onDebutChapter">
-                <option value="">未指定（视为第一章在场）</option>
+                <option value="">未指定（暂不进入任何章节）</option>
                 <option v-for="chapter in novel.chapters" :key="chapter.id" :value="chapter.id">
                   {{ chapter.title }}
                 </option>
@@ -458,7 +458,7 @@ function removeSkill(skill: CharacterSkill) {
             <span>性别：{{ character.gender || '未设定' }}</span>
             <span>年龄：{{ character.age || '未设定' }}</span>
             <span>
-              登场：{{ chapterTitle(character.debutChapterId) || character.debut || '第一章' }}
+              登场：{{ chapterTitle(character.debutChapterId) || character.debut || '未设定' }}
             </span>
           </div>
 

@@ -42,3 +42,17 @@ export function createChapterResolver(chapters) {
     return 0
   }
 }
+
+/**
+ * 登场章节解析：显式关联优先，其次从「第 N 章」文字解析；写了「十年前」这类
+ * 非章节时间仍按第一章起在场。只有登场章节和文字都没填，才返回 null（不进入任何章节）。
+ */
+export function resolveDebutIndex(chapters, chapterId, period) {
+  const positionById = new Map(chapters.map((chapter, index) => [chapter.id, index]))
+  if (chapterId && positionById.has(chapterId)) return positionById.get(chapterId)
+  const text = String(period ?? '').trim()
+  if (!text) return null
+  const ordinal = parseChapterOrdinal(text)
+  if (ordinal) return Math.max(0, ordinal - 1)
+  return 0
+}

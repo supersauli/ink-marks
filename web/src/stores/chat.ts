@@ -1,4 +1,4 @@
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { defineStore } from 'pinia'
 import { api, streamChat } from '../api/client'
 import type { ChatMessage, UsageStats } from '../api/types'
@@ -9,7 +9,15 @@ export const useChatStore = defineStore('chat', () => {
   const sending = ref(false)
   const thinking = ref('')
   const error = ref('')
-  const open = ref(true)
+  const CHAT_OPEN_KEY = 'moji:chat-open'
+  const open = ref(localStorage.getItem(CHAT_OPEN_KEY) !== '0')
+  watch(open, (value) => {
+    try {
+      localStorage.setItem(CHAT_OPEN_KEY, value ? '1' : '0')
+    } catch {
+      /* 忽略存储失败 */
+    }
+  })
   const projectId = ref('')
   const draft = ref('')
   let controller: AbortController | null = null
