@@ -314,7 +314,9 @@ export async function callDshExpand({ prompt, model = '', workspace = '', preset
           headers: {
             Authorization: `Bearer ${config.token}`,
             'Content-Type': 'application/json',
-            Accept: 'application/json'
+            Accept: 'application/json',
+            // 经 ngrok 暴露时，免费版会对浏览器 UA 返回警告页；这个头让 ngrok 直接放行
+            'ngrok-skip-browser-warning': 'true'
           },
           body: JSON.stringify(payload),
           signal: controller.signal
@@ -426,7 +428,11 @@ export async function inspectDsh({ config = dshConfig() } = {}) {
   try {
     response = await fetch(url, {
       method: 'GET',
-      headers: { Authorization: `Bearer ${config.token}`, Accept: 'application/json' },
+      headers: {
+        Authorization: `Bearer ${config.token}`,
+        Accept: 'application/json',
+        'ngrok-skip-browser-warning': 'true'
+      },
       signal: controller.signal
     })
     bodyText = await response.text()
