@@ -77,7 +77,9 @@ const workspace = computed(() =>
     notes: novel.projectNotes
   })
 )
-const objectIndex = computed(() => buildObjectIndex(workspace.value))
+const objectIndex = computed(() =>
+  buildObjectIndex(workspace.value, 7000, { chapters: novel.chapters, chapterId: novel.chapter?.id ?? null })
+)
 
 const suggestions = [
   '帮我分析这一章的情节节奏是否合理',

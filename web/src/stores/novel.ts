@@ -2153,6 +2153,7 @@ export const useNovelStore = defineStore('novel', () => {
     activeTabKey,
     activateTab,
     closeTab,
+    closeTabFor,
     activeOutlineId,
     activeChapterId,
     activeCharacterId,

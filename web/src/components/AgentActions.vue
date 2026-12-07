@@ -45,6 +45,29 @@ async function refresh(action: AgentAction) {
   await novel.reloadProjectLists()
   const id = action.id
   if (!id) return
+
+  // 删除后不能再选中已消失的对象：清掉当前选中并关掉对应页签
+  if (action.action === 'delete') {
+    if (action.resource === 'character' && novel.activeCharacterId === id) {
+      novel.activeCharacterId = ''
+      await novel.closeTabFor('character', id)
+    }
+    if (action.resource === 'outline' && novel.activeOutlineId === id) {
+      novel.activeOutlineId = ''
+      await novel.closeTabFor('outline', id)
+    }
+    if (action.resource === 'item' && novel.activeItemId === id) {
+      novel.activeItemId = ''
+      await novel.closeTabFor('item', id)
+    }
+    if (action.resource === 'chapter' && novel.activeChapterId === id) {
+      novel.activeChapterId = ''
+      novel.chapter = null
+      await novel.closeTabFor('chapter', id)
+    }
+    return
+  }
+
   if (action.resource === 'character' && novel.activeCharacterId === id) await novel.selectCharacter(id)
   if (action.resource === 'outline' && novel.activeOutlineId === id) await novel.selectOutline(id)
   if (action.resource === 'item' && novel.activeItemId === id) await novel.selectItem(id)
@@ -100,15 +123,19 @@ function isLong(text: string) {
 
     <div v-for="view in views" :key="view.index" class="action" :class="stateOf(view.index)">
       <div class="action-head">
-        <span class="action-resource">{{ view.resourceLabel }}</span>
+        <span class="action-resource" :class="{ danger: view.isDelete }">{{ view.resourceLabel }}</span>
         <span class="action-target">{{ view.targetName }}</span>
         <span v-if="view.isCreate" class="action-new">新建</span>
+        <span v-if="view.isDelete" class="action-delete">删除</span>
         <span v-if="stateOf(view.index) === 'applied'" class="action-state ok">已应用</span>
         <span v-else-if="stateOf(view.index) === 'failed'" class="action-state bad">失败</span>
         <span v-else-if="stateOf(view.index) === 'skipped'" class="action-state muted">已忽略</span>
       </div>
 
       <div v-if="view.error" class="action-error">{{ view.error }}</div>
+      <div v-else-if="view.isDelete" class="delete-warning">
+        将永久删除「{{ view.targetName }}」{{ view.resourceLabel }}及其附属数据，删除后无法恢复。
+      </div>
 
       <div v-for="row in view.rows" v-else :key="row.label" class="row">
         <div class="row-label">{{ row.label }}</div>
@@ -132,11 +159,12 @@ function isLong(text: string) {
 
       <div class="action-foot">
         <button
-          class="mini-btn primary"
+          class="mini-btn"
+          :class="view.isDelete ? 'danger' : 'primary'"
           :disabled="stateOf(view.index) !== 'idle'"
           @click="applyOne(view.index)"
         >
-          {{ stateOf(view.index) === 'applying' ? '应用中…' : '应用' }}
+          {{ stateOf(view.index) === 'applying' ? '处理中…' : view.isDelete ? '删除' : '应用' }}
         </button>
         <button class="mini-btn" :disabled="stateOf(view.index) !== 'idle'" @click="skip(view.index)">忽略</button>
       </div>
@@ -218,6 +246,26 @@ function isLong(text: string) {
   border-radius: 4px;
   background: var(--accent-soft);
   color: var(--accent);
+}
+.action-resource.danger {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+.action-delete {
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+.delete-warning {
+  margin-top: 6px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: 11px;
+  line-height: 1.6;
 }
 .action-state {
   margin-left: auto;
@@ -312,6 +360,14 @@ function isLong(text: string) {
 .mini-btn.primary:hover:not(:disabled) {
   background: var(--accent-strong);
   color: #fff;
+}
+.mini-btn.danger {
+  background: var(--danger);
+  border-color: var(--danger);
+  color: #fff;
+}
+.mini-btn.danger:hover:not(:disabled) {
+  opacity: 0.88;
 }
 .mini-btn:disabled {
   opacity: 0.45;

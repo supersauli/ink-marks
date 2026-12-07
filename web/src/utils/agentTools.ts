@@ -9,12 +9,13 @@
 // 这样任何能稳定输出 JSON 的模型都能改数据，且模型永远碰不到数据库。
 import { api } from '../api/client'
 import type { CardTemplate, ChapterMeta, Character, ItemBasic, Note, OutlineItem, Project } from '../api/types'
+import { resolveDebutIndex } from './characterContext'
 
 // 模型提出的一条待确认改动。resource 只允许下面 FIELD_LABELS 里出现过的键，
 // 其余一律在 sanitizeFields 阶段丢弃——模型永远碰不到数据库，只能描述想改什么。
 export interface AgentAction {
   resource: string
-  action: 'create' | 'update'
+  action: 'create' | 'update' | 'delete'
   id?: string
   parentId?: string | null
   fields: Record<string, string>
@@ -46,6 +47,7 @@ const FIELD_LABELS: Record<string, Record<string, string>> = {
     gender: '性别',
     age: '年龄',
     debut: '登场',
+    debutChapterId: '登场章节',
     appearance: '外貌',
     background: '背景',
     relations: '关系',
@@ -96,13 +98,15 @@ const RESOURCE_LABELS: Record<string, string> = {
 
 const FIELD_TYPES = new Set(['text', 'number', 'select', 'textarea', 'date'])
 const CHAPTER_STATUS = new Set(['outline', 'writing', 'done'])
+// 支持删除的对象类型（与 applyAction 的 delete 分支保持一致）
+const DELETABLE = new Set(['character', 'character_stage', 'outline', 'chapter', 'item', 'note', 'card_field'])
 
 export const AGENT_PROTOCOL = [
   '【可编辑对象】',
   '你可以直接修改这部作品的数据。所有写入都会先变成「待确认」卡片，作者点应用后才真正生效。',
   '',
   'resource 取值与可改字段（不在列表里的字段一律不允许）：',
-  '- character：name、alias、role、gender、age、debut、appearance、background、relations、goal、notes',
+  '- character：name、alias、role、gender、age、debut、debutChapterId、appearance、background、relations、goal、notes',
   '- character_stage：name、period、traits、inner、behavior、speech、event',
   '- outline：title、content',
   '- chapter：title、summary、status（outline / writing / done）',
@@ -121,6 +125,7 @@ export const AGENT_PROTOCOL = [
   '2. 改已有对象必须带 id，id 只能来自【对象索引】或读取工具返回；',
   '3. 新建对象不要带 id：新大纲用 parentId 指定上级（不加则为顶层），新字段用 parentId 指定 templateId，新物品/角色/章节/记事不需要 parentId；',
   '4. fields 只放真正要改的字段，不要回填没变的内容，也不要放空字符串去清空字段；',
+  '4a. debutChapterId 必须填【对象索引】「章节」清单里的章节 id；只有清空登场章节时例外——把 debutChapterId 设为空字符串 "" 表示「暂不进入任何章节」；',
   '5. 需要看完整内容时，先只用读取工具，不要凭猜测改写：',
   '```json',
   '{"tool":"get","resource":"outline","id":"o_xxx"}',
@@ -129,7 +134,12 @@ export const AGENT_PROTOCOL = [
   '```json',
   '{"tool":"list","resource":"character","query":"吕布"}',
   '```',
-  '6. 不需要改数据时正常聊天，不要输出任何代码块。'
+  '6. 删除对象用 action:"delete"，只需 resource 和 id，删除角色/物品/大纲/记事/章节/角色阶段/属性卡字段都支持（会先出待确认卡片）：',
+  '```json',
+  '{"reply":"删掉这个角色","actions":[{"resource":"character","id":"c_xxx","action":"delete"}]}',
+  '```',
+  '删除章节会连带删除该章正文，删角色会连带删除其阶段、技能等，都不可恢复，只在作者明确要求时使用；',
+  '7. 不需要改数据时正常聊天，不要输出任何代码块。'
 ].join('\n')
 
 export function snapshotOf(source: {
@@ -175,9 +185,19 @@ function outlineDepth(snap: WorkspaceSnapshot, item: OutlineItem): number {
 }
 
 // 对象索引：只给 id + 名称 + 少量提示，够模型定位，长内容让模型自己用 get 读。
-export function buildObjectIndex(snap: WorkspaceSnapshot, limit = 7000): string {
+// 传入当前章节时，会按登场章节把「本章未登场」的角色标注出来，避免模型在正文里让所有角色一起出场。
+export function buildObjectIndex(
+  snap: WorkspaceSnapshot,
+  limit = 7000,
+  options: { chapters?: ChapterMeta[]; chapterId?: string | null } = {}
+): string {
   if (!snap.projectId) return ''
   const lines: string[] = []
+
+  const chapters = options.chapters ?? []
+  const chapterId = options.chapterId ?? null
+  const positions = new Map(chapters.map((chapter, index) => [chapter.id, index]))
+  const chapterIndex = chapterId && positions.has(chapterId) ? (positions.get(chapterId) as number) : -1
 
   if (snap.characters.length) {
     lines.push(`角色（${snap.characters.length}）：`)
@@ -186,7 +206,16 @@ export function buildObjectIndex(snap: WorkspaceSnapshot, limit = 7000): string 
       const parts = [character.name || '未命名', character.role]
       if (stage) parts.push(`当前阶段：${stage.name}`)
       if (character.goal) parts.push(`目标：${preview(character.goal, 20)}`)
+      // 明确标注本章未登场，写正文时不得让这些人出场
+      if (chapterIndex >= 0) {
+        const debutIndex = resolveDebutIndex(chapters, character)
+        const debuted = debutIndex !== null && chapterIndex >= debutIndex
+        if (!debuted) parts.push('本章未登场（写正文时不得出场）')
+      }
       lines.push(`- ${character.id} ${parts.filter(Boolean).join(' ｜ ')}`)
+    }
+    if (chapterIndex >= 0) {
+      lines.push('（角色是否出场以「登场章节」为准；上面标了「本章未登场」的角色，这一章的正文里不得出现、不得说话、不得被提及。）')
     }
   }
 
@@ -325,6 +354,7 @@ function characterValues(character: Character): Record<string, string> {
     gender: character.gender ?? '',
     age: character.age ?? '',
     debut: character.debut ?? '',
+    debutChapterId: character.debutChapterId ?? '',
     appearance: character.appearance ?? '',
     background: character.background ?? '',
     relations: character.relations ?? '',
@@ -374,6 +404,7 @@ export interface ActionView {
   resourceLabel: string
   targetName: string
   isCreate: boolean
+  isDelete: boolean
   rows: ActionRow[]
   error?: string
 }
@@ -383,10 +414,29 @@ export function describeActions(snap: WorkspaceSnapshot, actions: AgentAction[])
     const resourceLabel = RESOURCE_LABELS[action.resource] ?? action.resource
     const labels = FIELD_LABELS[action.resource]
     if (!labels) {
-      return { index, action, resourceLabel, targetName: '', isCreate: false, rows: [], error: `不支持的对象类型：${action.resource}` }
+      return { index, action, resourceLabel, targetName: '', isCreate: false, isDelete: false, rows: [], error: `不支持的对象类型：${action.resource}` }
     }
-    const isCreate = action.action === 'create' || !action.id
+    const isDelete = action.action === 'delete'
+    const isCreate = !isDelete && (action.action === 'create' || !action.id)
     const located = action.id ? locate(snap, action.resource, action.id) : null
+    if (isDelete) {
+      if (!DELETABLE.has(action.resource)) {
+        return { index, action, resourceLabel, targetName: action.id ?? '', isCreate: false, isDelete: true, rows: [], error: `${resourceLabel}暂不支持在对话里删除` }
+      }
+      if (!located) {
+        return {
+          index,
+          action,
+          resourceLabel,
+          targetName: action.id ?? '',
+          isCreate: false,
+          isDelete: true,
+          rows: [],
+          error: '找不到这个对象，可能已被删除，或 id 不在当前作品里'
+        }
+      }
+      return { index, action, resourceLabel, targetName: located.name, isCreate: false, isDelete: true, rows: [] }
+    }
     if (!isCreate && !located) {
       return {
         index,
@@ -394,11 +444,28 @@ export function describeActions(snap: WorkspaceSnapshot, actions: AgentAction[])
         resourceLabel,
         targetName: action.id ?? '',
         isCreate: false,
+        isDelete: false,
         rows: [],
         error: '找不到这个对象，可能已被删除，或 id 不在当前作品里'
       }
     }
     const fields = sanitizeFields(action)
+    // 登场章节 id 必须在当前作品的章节清单里，否则按章解析会失效
+    if ('debutChapterId' in fields && fields.debutChapterId) {
+      const chapterId = fields.debutChapterId
+      if (!snap.chapters.some((chapter) => chapter.id === chapterId)) {
+        return {
+          index,
+          action,
+          resourceLabel,
+          targetName: located?.name ?? action.id ?? '',
+          isCreate: false,
+          isDelete: false,
+          rows: [],
+          error: '登场章节 id 不在当前作品里，请从【对象索引】的章节清单里挑一个'
+        }
+      }
+    }
     const rows: ActionRow[] = Object.entries(fields).map(([key, value]) => {
       const before = located?.values[key] ?? ''
       return {
@@ -411,7 +478,7 @@ export function describeActions(snap: WorkspaceSnapshot, actions: AgentAction[])
     const targetName = isCreate
       ? (fields.name || fields.title || fields.label || `新${resourceLabel}`)
       : (located?.name ?? action.id ?? '')
-    return { index, action, resourceLabel, targetName, isCreate, rows }
+    return { index, action, resourceLabel, targetName, isCreate, isDelete: false, rows }
   })
 }
 
@@ -423,7 +490,8 @@ export function sanitizeFields(action: AgentAction): Record<string, string> {
     if (!(key in labels)) continue
     if (typeof raw !== 'string') continue
     const value = raw.slice(0, 12000)
-    if (value.trim()) output[key] = value
+    // debutChapterId 允许空字符串：代表「暂不进入任何章节」
+    if (key === 'debutChapterId' || value.trim()) output[key] = value
   }
   if (action.resource === 'chapter' && output.status && !CHAPTER_STATUS.has(output.status.trim())) {
     delete output.status
@@ -514,8 +582,52 @@ export async function executeRead(call: ReadCall, snap: WorkspaceSnapshot): Prom
   return `${head}\n${out.slice(0, 40).join('\n')}`
 }
 
+// 删除动作：用户点「应用」后才调用，不可恢复
+async function applyDelete(action: AgentAction): Promise<void> {
+  const id = String(action.id ?? '').trim()
+  if (!id) throw new Error('删除需要指定对象的 id')
+  switch (action.resource) {
+    case 'character':
+      await api.deleteCharacter(id)
+      return
+    case 'character_stage':
+      await api.deleteCharacterStage(id)
+      return
+    case 'outline':
+      await api.deleteOutline(id)
+      return
+    case 'chapter':
+      await api.deleteChapter(id)
+      return
+    case 'item':
+      await api.deleteItem(id)
+      return
+    case 'note':
+      await api.deleteNote(id)
+      return
+    case 'card_field':
+      await api.deleteCardField(id)
+      return
+    default:
+      throw new Error(`${action.resource} 暂不支持在对话里删除`)
+  }
+}
+
+// 登场章节的空字符串转成 null（清空＝暂不进入任何章节）
+function normalizeCharacterFields(fields: Record<string, string>): Record<string, string | null> {
+  const output: Record<string, string | null> = { ...fields }
+  if ('debutChapterId' in output) {
+    output.debutChapterId = output.debutChapterId ? output.debutChapterId : null
+  }
+  return output
+}
+
 // 写动作：用户点「应用」后才调用
 export async function applyAction(action: AgentAction, snap: WorkspaceSnapshot): Promise<void> {
+  if (action.action === 'delete') {
+    await applyDelete(action)
+    return
+  }
   const fields = sanitizeFields(action)
   if (!Object.keys(fields).length) throw new Error('没有可写入的字段')
   const id = String(action.id ?? '').trim()
@@ -531,11 +643,11 @@ export async function applyAction(action: AgentAction, snap: WorkspaceSnapshot):
         age: fields.age,
         debut: fields.debut
       })
-      const rest = restFields(fields, ['name', 'role', 'gender', 'age', 'debut'])
+      const rest = normalizeCharacterFields(restFields(fields, ['name', 'role', 'gender', 'age', 'debut']))
       if (Object.keys(rest).length) await api.updateCharacter(created.id, rest)
       return
     }
-    await api.updateCharacter(id, fields)
+    await api.updateCharacter(id, normalizeCharacterFields(fields))
     return
   }
 
@@ -715,9 +827,10 @@ function asActions(data: Record<string, unknown>): AgentAction[] | null {
     }
     const id = record.id ? String(record.id).trim() : ''
     const action = String(record.action ?? '').trim().toLowerCase()
+    const kind = action === 'delete' ? 'delete' : action === 'create' || (!id && action !== 'update') ? 'create' : 'update'
     list.push({
       resource,
-      action: action === 'create' || (!id && action !== 'update') ? 'create' : 'update',
+      action: kind,
       id: id || undefined,
       parentId: record.parentId ? String(record.parentId) : null,
       fields
