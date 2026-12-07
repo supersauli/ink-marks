@@ -11,6 +11,23 @@ const navTab = ref<'outline' | 'character' | 'item' | 'chapter' | 'template' | '
 const outlineCount = computed(() => novel.outlines.length)
 const characterCount = computed(() => novel.characters.length)
 const itemCount = computed(() => novel.items.length)
+
+// 角色列表筛选：角色太多时按姓名 / 别名 / 定位 / 阶段名快速定位
+const characterQuery = ref('')
+const filteredCharacters = computed(() => {
+  const query = characterQuery.value.trim().toLowerCase()
+  if (!query) return novel.characters
+  return novel.characters.filter((character) => {
+    const fields = [
+      character.name,
+      character.alias,
+      character.role,
+      ...character.stages.map((stage) => stage.name)
+    ]
+    return fields.some((field) => String(field ?? '').toLowerCase().includes(query))
+  })
+})
+const characterFiltering = computed(() => Boolean(characterQuery.value.trim()))
 const chapterCount = computed(() => novel.chapters.length)
 const noteCount = computed(() => novel.projectNotes.length + novel.globalNotes.length)
 
@@ -267,9 +284,30 @@ function currentStageOf(character: { stages: Array<{ name: string; isCurrent: bo
           <span class="section-name">角色</span>
           <button class="add-btn" title="新增角色" @click="novel.createCharacter()">＋</button>
         </header>
+        <div class="character-filter side-search">
+          <span class="search-icon">⌕</span>
+          <input
+            class="search-input"
+            type="text"
+            placeholder="搜索姓名 / 别名 / 定位 / 阶段"
+            v-model="characterQuery"
+            @keydown.esc="characterQuery = ''"
+          />
+          <button
+            v-if="characterFiltering"
+            class="search-clear"
+            title="清空筛选"
+            @click="characterQuery = ''"
+          >
+            ✕
+          </button>
+        </div>
+        <div v-if="characterFiltering" class="filter-count">
+          找到 {{ filteredCharacters.length }} / {{ characterCount }} 个角色
+        </div>
         <div class="section-body">
           <div
-            v-for="item in novel.characters"
+            v-for="item in filteredCharacters"
             :key="item.id"
             class="character-row"
             :class="{ active: novel.activeCharacterId === item.id }"
@@ -281,7 +319,11 @@ function currentStageOf(character: { stages: Array<{ name: string; isCurrent: bo
             </span>
             <div class="chapter-main">
               <div class="row-title">
-                {{ item.name || '未命名角色' }}
+                <span
+                  v-for="(part, index) in highlightParts(item.name || '未命名角色', characterQuery)"
+                  :key="index"
+                  :class="{ 'hit-text': part.hit }"
+                >{{ part.text }}</span>
                 <span v-if="item.role" class="role-badge">{{ item.role }}</span>
               </div>
               <div class="row-preview">
@@ -296,6 +338,9 @@ function currentStageOf(character: { stages: Array<{ name: string; isCurrent: bo
           <div v-if="!characterCount" class="side-empty">
             还没有角色。建一个角色，就能按「阶段」记录他是怎样一步步变化的。
             <button class="link-btn" @click="novel.createCharacter()">新建角色</button>
+          </div>
+          <div v-else-if="characterFiltering && !filteredCharacters.length" class="side-empty">
+            没有找到匹配「{{ characterQuery.trim() }}」的角色。
           </div>
         </div>
       </section>
@@ -705,6 +750,17 @@ function currentStageOf(character: { stages: Array<{ name: string; isCurrent: bo
   50% {
     opacity: 1;
   }
+}
+
+/* 角色列表筛选框：紧跟在角色面板标题下 */
+.character-filter {
+  height: 28px;
+  margin-top: 6px;
+}
+.filter-count {
+  padding: 6px 12px 2px;
+  font-size: 10.5px;
+  color: var(--muted);
 }
 
 .match-badges {
